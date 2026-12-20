@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Local Wayland layer-shell companions. Requires GTK 4 and gtk4-layer-shell."""
+import hashlib
+import base64
+import sys
+import re
+import tempfile
+import urllib.request
+import ctypes
+import json
+import os
+import random
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+ctypes.CDLL("libgtk4-layer-shell.so.0")
+os.environ.setdefault('GSK_RENDERER','cairo')
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+from gi.repository import Gtk, Gdk, GLib, Gtk4LayerShell as Layer
+
+BASE = Path(__file__).resolve().parent
+PREF = Path.home()/".config/panepals/settings.json"
+START = Path.home()/".config/autostart/io.github.melotusme.PanePals.desktop"
+ENTRY = Path.home()/".local/share/applications"/START.name
+try:
+    settings = json.loads(PREF.read_text())
+except (OSError, ValueError):
+    settings = {}
+
+def save():
+    PREF.parent.mkdir(exist_ok=True, parents=True)
+    temp = PREF.with_suffix(".tmp")
+    temp.write_text(json.dumps(settings))
+    temp.replace(PREF)
+
+def toggle_login():
+    if START.exists():
+        START.unlink()
+    else:
+        START.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(ENTRY, START)
+
+class Pet:
+    def __init__(self, app, i):
+        self.index=i
+        self.key,self.name,self.frames = app.packs[i]
+        self.app=app
+        self.window=w=Gtk.ApplicationWindow(application=app,title=self.name)
+        w.set_decorated(False)
+        w.set_resizable(False)
+        w.add_css_class("pet")
+        Layer.init_for_window(w)
+        Layer.set_namespace(w,"panepals-"+self.key)
+        Layer.set_layer(w,Layer.Layer.TOP)
+        Layer.set_exclusive_zone(w,0)
+        Layer.set_keyboard_mode(w,Layer.KeyboardMode.NONE)
+        for edge in (Layer.Edge.RIGHT,Layer.Edge.BOTTOM):
+            Layer.set_anchor(w,edge,True)
+        self.picture=Gtk.Image.new_from_paintable(self.frames[0])
+        self.picture.set_pixel_size(156)
+        self.picture.set_size_request(156,169)
+        self.picture.set_tooltip_text(self.name+" · 单击互动，拖动移动，右键菜单")
+        w.set_child(self.picture)
+        self.drag=Gtk.GestureDrag.new()
+        self.drag.connect("drag-begin",self.begin)
+        self.drag.connect("drag-update",self.move)
+        self.drag.connect("drag-end",self.end)
+        self.picture.add_controller(self.drag)
+        self.menu_click=Gtk.GestureClick.new()
+        self.menu_click.set_button(3)
+        self.menu_click.connect("pressed",self.menu)
+        self.picture.add_controller(self.menu_click)
+        self.pop=Gtk.Popover()
+        self.pop.set_parent(self.picture)
+        self.pop.set_position(Gtk.PositionType.TOP)
+        self.pos=settings.get(self.key,[18+i*154,18])
+        self.place(*self.pos)
+        self.sleeping=False
+        self.action(0)
+        GLib.timeout_add(100,self.tick)
+
+    def place(self,x,y):
+        monitor=self.window.get_display().get_monitors().get_item(0).get_geometry()
+        self.pos=[max(0,min(round(x),monitor.width-172)),max(0,min(round(y),monitor.height-210))]
+        Layer.set_margin(self.window,Layer.Edge.RIGHT,self.pos[0])
+        Layer.set_margin(self.window,Layer.Edge.BOTTOM,self.pos[1])
+
+    def begin(self,g,x,y):
+        self.origin=self.pos
+        self.moved=False
+
+    def move(self,g,x,y):
+        if abs(x)+abs(y)>4:
+            self.moved=True
+            # Coordinates are local to the moving surface.
+            self.place(self.pos[0]-x,self.pos[1]-y)
+
+    def end(self,g,x,y):
+        if self.moved:
+            settings[self.key]=self.pos
+            save()
+        else:
+            self.action(0 if self.sleeping else 1)
+
+    def action(self,n):
+        sequences=[
+          [3,3,4,4,3,3,4,4], [1,2,2]+[5]*15+[2]*3, [8]*20,
+          [6]*10+[7], [15,15,16,17,17,17,16,15,15,2,2],
+          [21]*6+[22]*4+[21]*4+[22]*4+[23]*17,
+          [18]*5+[19]*6+[20]*5+[19]*4+[20]*8,
+          list(range(9,15))*3]
+        self.sleeping=n==3
+        self.seq=sequences[n]
+        self.next_event=time.monotonic()+random.uniform(24,50)
+        self.blink=time.monotonic()+random.uniform(2,5)
+        self.last=-1
+
+    def tick(self):
+        if not self.window.get_visible():
+            return True
+        now=time.monotonic()
+        if self.seq:
+            pose=self.seq.pop(0)
+            if 9<=pose<=14:
+                self.place(self.pos[0]-min(12,self.pos[0]),self.pos[1])
+                if not self.seq:
+                    settings[self.key]=self.pos
+                    save()
+        elif self.sleeping:
+            pose=7
+        elif now>self.next_event:
+            self.action(random.choice([0,1,2,4,5,6]))
+            return True
+        elif now>=self.blink:
+            pose=1
+            self.blink=now+random.uniform(3,5)
+        else:
+            pose=0
+        if self.last!=pose:
+            self.picture.set_from_paintable(self.frames[pose])
+            self.last=pose
+        return True
+
+    def menu(self,*args):
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
+        def item(title,fn):
+            b=Gtk.Button(label=title)
+            b.add_css_class("flat")
+            b.connect("clicked",lambda *_:(self.pop.popdown(),fn()))
+            box.append(b)
+        for i,label in enumerate(["挥挥手","打招呼","送颗心","睡一会儿","跳一跳","画给你看","捉迷藏","向右走几步"]):
+            item(label,lambda i=i:self.action(i))
+        for other in self.app.pets:
+            if other is not self:
+                item(("隐藏" if other.window.get_visible() else "显示")+other.name,lambda other=other:other.window.set_visible(not other.window.get_visible()))
+        item("打开形象目录（重启载入）", lambda:subprocess.Popen(["xdg-open",str(BASE/"Packs")]))
+        item(("✓ " if settings.get("auto",True) else "")+"后台自动更新 · "+VERSION,self.app.toggle_updates)
+        item("回到右下角",self.app.reset)
+        item(("✓ " if settings.get("herdr",False) else "")+"Herdr 桌宠提醒",self.app.toggle)
+        item(("✓ " if START.exists() else "")+"登录时启动",toggle_login)
+        item("退出PanePals",self.app.quit)
+        self.pop.set_child(box)
+        self.pop.popup()
+
+class Desktop(Gtk.Application):
+    def do_activate(self):
+        if hasattr(self,"pets"):
+            for pet in self.pets:pet.window.present()
+            return
+        if not Layer.is_supported():
+            raise RuntimeError("Wayland layer shell unavailable")
+        style=Gtk.CssProvider()
+        style.load_from_data(b"window.pet { background: transparent; box-shadow:none; } .notice {background:#e2f6ed;color:#164936;border-radius:15px;padding:12px;font-weight:bold;}")
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.packs=load()
+        self.pets=[Pet(self,i) for i in range(len(self.packs))]
+        for p in self.pets:p.window.present()
+        self.toast=Gtk.ApplicationWindow(application=self)
+        self.toast.set_decorated(False)
+        self.toast.add_css_class("pet")
+        Layer.init_for_window(self.toast)
+        Layer.set_namespace(self.toast,"panepals-notice")
+        Layer.set_layer(self.toast,Layer.Layer.OVERLAY)
+        for edge in (Layer.Edge.BOTTOM,Layer.Edge.RIGHT):Layer.set_anchor(self.toast,edge,True)
+        self.button=Gtk.Button()
+        self.button.add_css_class("notice")
+        self.button.connect("clicked",self.jump)
+        box=Gtk.Box()
+        box.append(self.button)
+        close=Gtk.Button(label="×")
+        close.connect("clicked",lambda *_: self.toast.set_visible(False))
+        box.append(close)
+        self.toast.set_child(box)
+        threading.Thread(target=updates,args=(self,),daemon=True).start()
+        threading.Thread(target=self.watch,daemon=True).start()
+
+    def reset(self):
+        for p in self.pets:
+            p.place(18+p.index*154,18)
+            settings[p.key]=p.pos
+        save()
+
+    def toggle_updates(self):
+        settings["auto"]=not settings.get("auto",True)
+        save()
+
+    def toggle(self):
+        settings["herdr"]=not settings.get("herdr",False)
+        save()
+        self.toast.set_visible(False)
+
+    def jump(self,*args):
+        self.toast.set_visible(False)
+        subprocess.Popen(["herdr","agent","focus",self.pane],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+    def notify(self,pane,status):
+        if not settings.get("herdr"):return False
+        pet=self.pets[1] if len(self.pets)>1 and self.pets[1].window.get_visible() else self.pets[0]
+        if not pet.sleeping:pet.action(4 if status=="done" else 0)
+        self.pane=pane
+        self.button.set_label("Herdr · "+("做好啦，来看看吧  ↗" if status=="done" else "等你来确认一下  ↗"))
+        Layer.set_margin(self.toast,Layer.Edge.RIGHT,max(0,pet.pos[0]-30))
+        Layer.set_margin(self.toast,Layer.Edge.BOTTOM,pet.pos[1]+175)
+        self.toast.present()
+        return False
+
+    def watch(self):
+        old=None
+        while True:
+            time.sleep(3)
+            if not settings.get("herdr") or not (Path.home()/".config/herdr/herdr.sock").is_socket():
+                old=None
+                continue
+            try:
+                data=json.loads(subprocess.check_output(["herdr","agent","list"],timeout=2,stderr=subprocess.DEVNULL))
+                latest={a["pane_id"]:(a["agent_status"],a.get("completion_seq")) for a in data.get("result",data)["agents"]}
+                if old is not None:
+                    for pane,(status,seq) in latest.items():
+                        before=old.get(pane,(None,None))
+                        if seq is not None and pane in old and before[1]!=seq and status=="idle":
+                            GLib.idle_add(self.notify,pane,"done")
+                        elif status!=before[0] and status in ("done","blocked"):
+                            GLib.idle_add(self.notify,pane,status)
+                old=latest
+            except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+                old=None
+
+VERSION="@VERSION@"
+PUBLIC_KEY=b"""-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAO3q9VcGeLhISq6MHf1P6JCcZA1VCFyGPXfO41F8RDUE=
+-----END PUBLIC KEY-----
+"""
+ASSET="panepals.py"
+
+def load():
+    packs=[]
+    folder=BASE/"Packs"
+    folder.mkdir(exist_ok=True,mode=0o700)
+    for d in sorted(folder.iterdir())+[BASE/"sprout"]:
+        if d.parent==BASE and packs:
+            break
+        if not d.is_dir() or d.is_symlink() or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}",d.name):
+            continue
+        try:
+            meta=d/"pet.json"
+            if meta.is_symlink() or meta.stat().st_size>65536:
+                continue
+            info=json.loads(meta.read_text())
+            name=info["displayName"]
+            if info["id"]!=d.name or not isinstance(name,str) or not 0<len(name)<=40:
+                continue
+            images=[]
+            for i in range(24):
+                path=d/f"{i}.png"
+                if path.is_symlink() or not path.is_file() or path.stat().st_size>4<<20:
+                    raise ValueError()
+                with path.open("rb") as f:
+                    header=f.read(24)
+                if header[:8]!=bytes.fromhex("89504e470d0a1a0a") or max(int.from_bytes(header[p:p+4],"big") for p in (16,20))>1024:
+                    raise ValueError()
+                images.append(Gdk.Texture.new_from_filename(str(path)))
+            packs.append((d.name,name,images))
+        except (GLib.Error,OSError,KeyError,TypeError,ValueError):
+            continue
+    if not packs:
+        raise RuntimeError("No valid companion installed")
+    return packs
+
+def fetch(name):
+    url="https://github.com/melotusme/PanePals/releases/latest/download/"+name
+    with urllib.request.urlopen(url,timeout=60) as response:
+        if not response.url.startswith("https://"):
+            raise ValueError()
+        return response.read(2<<20)
+
+def verify(folder,release,data):
+    entry=release["assets"][ASSET]
+    digest=hashlib.sha256(data).hexdigest()
+    if digest!=entry["sha256"]:
+        return False
+    (folder/"key").write_bytes(PUBLIC_KEY)
+    (folder/"sig").write_bytes(base64.b64decode(entry["signature"],validate=True))
+    (folder/"msg").write_bytes(chr(10).join([ASSET,release["version"],digest]).encode())
+    return subprocess.run(["/usr/bin/openssl","pkeyutl","-verify","-rawin","-pubin","-inkey","key","-sigfile","sig","-in","msg"],cwd=folder,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10).returncode==0
+
+def update(app):
+    release=json.loads(fetch("update.json"))
+    new=release["version"]
+    if not re.fullmatch(r"[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}",new):
+        return
+    if tuple(map(int,new.split(".")))<=tuple(map(int,VERSION.split("."))):
+        return
+    data=fetch(ASSET)
+    with tempfile.TemporaryDirectory(dir=BASE) as temp:
+        folder=Path(temp)
+        if not verify(folder,release,data):
+            return
+        compile(data,ASSET,"exec")
+        stage=folder/ASSET
+        stage.write_bytes(data)
+        stage.chmod(0o755)
+        if settings.get("auto",True):
+            stage.replace(BASE/ASSET)
+    def restart():
+        if app.toast.get_visible():
+            return True
+        os.execv(sys.executable,[sys.executable,str(BASE/ASSET)])
+    GLib.timeout_add_seconds(3,restart)
+
+def updates(app):
+    time.sleep(30)
+    while True:
+        try:
+            if settings.get("auto",True):
+                update(app)
+        except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError,SyntaxError):
+            pass
+        time.sleep(21600)
+
+if __name__=="__main__":
+    if "--verify" in sys.argv:
+        print(VERSION,len(load()),"packs")
+        if len(sys.argv)>2:
+            with tempfile.TemporaryDirectory() as tmp:
+                release=json.loads(Path(sys.argv[2]).read_text())
+                data=Path(__file__).read_bytes()
+                assert verify(Path(tmp),release,data)
+                assert not verify(Path(tmp),release,data+b"x")
+        sys.exit(0)
+    raise SystemExit(Desktop(application_id="io.github.melotusme.PanePals").run(None))

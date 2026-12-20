@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+version=$(cat VERSION)
+mkdir -p dist
+python3 tools/sprout.py
+bash tools/mac.sh
+export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+go vet desktop_windows.go
+go build -buildvcs=false -trimpath -ldflags="-X main.version=$version -H windowsgui -s -w" -o dist/PanePals-windows-x64.exe desktop_windows.go
+sed "s/@VERSION@/$version/g" panepals.py > dist/panepals.py
+python3 -m py_compile dist/panepals.py
+cp dist/panepals.py install-linux.sh .build/
+COPYFILE_DISABLE=1 tar -C .build -czf dist/PanePals-linux.tar.gz panepals.py install-linux.sh sprout/{pet.json,{0..23}.png}

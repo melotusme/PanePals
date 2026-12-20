@@ -1,0 +1,13 @@
+*
+!/.gitignore
+!/README.md
+!/VERSION
+!/Sources/
+!/Sources/*.swift
+!/Sources/Info.plist
+!/tools/
+!/tools/*.py
+!/tools/*.sh
+!/desktop_windows.go
+!/panepals.py
+!/install-linux.sh
