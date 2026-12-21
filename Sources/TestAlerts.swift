@@ -48,3 +48,77 @@ func testAlerts() {
   precondition(!isFocused(state, "other", "w", "b"))
   print("Terminal event and focus checks passed")
 }
+
+func testClaude() throws {
+  let root = fm.temporaryDirectory.appendingPathComponent(
+    UUID().uuidString.replacingOccurrences(of: "-", with: ""))
+  try fm.createDirectory(
+    at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+  defer { try? fm.removeItem(at: root) }
+  let store = ClaudeStore(root: root)
+  let folder = store.desktop.appendingPathComponent("profile/workspace")
+  try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+  func process(_ status: String, _ time: Int64, _ started: Int64 = 1) -> ClaudeProcess {
+    ClaudeProcess(
+      pid: 2, sessionId: "cccccccccccccccccccccccccccccccc", entrypoint: "cli", kind: "interactive",
+      startedAt: started, statusUpdatedAt: time, status: status, hostSessionId: nil)
+  }
+  let idle = process("idle", 10)
+  let working = process("busy", 12)
+  precondition(idle.change(from: nil) == nil)
+  precondition(idle.change(from: idle) == nil)
+  precondition(working.change(from: idle) == "working")
+  precondition(process("waiting", 13).change(from: working) == "blocked")
+  precondition(process("idle", 15).change(from: working) == "done")
+  precondition(process("idle", 15).change(from: idle) == "done")
+  precondition(process("idle", 15, 14).change(from: idle) == nil)
+  precondition(process("error", 14).change(from: working) == "error")
+  precondition(process("newState", 12).change(from: idle) == nil)
+  for bad in ["last", "local_", "local_a&session=last", "../local_a", "local_a?x"] {
+    precondition(!MagpieRecord.valid(bad))
+  }
+  let a = folder.appendingPathComponent("local_first.json")
+  let b = folder.appendingPathComponent("local_second.json")
+  func write(
+    _ file: URL, _ id: String, _ prompt: Int64, _ finish: Int64, _ archived: Bool = false,
+    _ error: Bool = false
+  ) throws {
+    let value: [String: Any] = [
+      "sessionId": id, "cliSessionId": "cli-" + id, "lastTurnEdgeAt": finish,
+      "latestUserFrameAt": prompt, "lastFocusedAt": finish, "isArchived": archived,
+      "errorAt": error ? finish : 0,
+    ]
+    try JSONSerialization.data(withJSONObject: value).write(to: file, options: .atomic)
+    try fm.setAttributes(
+      [.modificationDate: Date(timeIntervalSince1970: Double(finish + prompt) / 1000)],
+      ofItemAtPath: file.path)
+  }
+  try write(a, "local_first", 1, 2)
+  try write(b, "local_second", 1, 2)
+  let watcher = ClaudeWatcher(store: store)
+  precondition(watcher.scan(cli: true, gui: true).isEmpty)
+  let t = Int64(Date().timeIntervalSince1970 * 1000) + 500
+  try write(a, "local_first", t, 2)
+  try write(b, "local_second", t, t + 5)
+  let changes = watcher.scan(cli: true, gui: true)
+  precondition(changes.count == 2)
+  precondition(changes.contains { $0.target == "local_first" && $0.state == "working" })
+  precondition(changes.contains { $0.target == "local_second" && $0.state == "done" })
+  precondition(watcher.scan(cli: true, gui: true).isEmpty)
+  try write(a, "local_first", t, t + 12, false, true)
+  let failed = watcher.scan(cli: true, gui: true)
+  precondition(failed.count == 1 && failed.first?.state == "error")
+  precondition(
+    store.locate("local_first")?.resolvingSymlinksInPath().path == a.resolvingSymlinksInPath().path)
+  try write(a, "local_first", t, t + 14, true)
+  precondition(store.locate("local_first") == nil)
+  try write(b, "local_first", t, t + 18)
+  precondition(store.locate("local_second") == nil)
+  try write(b, "local_second", t, t + 20)
+  let duplicate = store.desktop.appendingPathComponent("local_second.json")
+  try fm.copyItem(at: b, to: duplicate)
+  precondition(store.locate("local_second") == nil)
+  precondition(watcher.scan(cli: true, gui: false).isEmpty)
+  precondition(watcher.scan(cli: true, gui: true).isEmpty)
+  print("Claude transitions, concurrent sessions, duplicate, invalid and archived targets passed")
+}

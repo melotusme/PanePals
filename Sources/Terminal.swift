@@ -2,19 +2,24 @@ import Cocoa
 
 private typealias Map = [String: Any]
 struct Signal {
-  let source: String, target: String, state: String
+  let source: String, target: String
+  var state: String
   var message: String {
     switch state {
-    case "done": return "做好啦，来看看吧"
+    case "done": return source == ClaudeSource.cli ? "本轮已结束，点击查看" : "做好啦，来看看吧"
     case "blocked": return "等你来确认一下"
     case "error": return "任务出错了，来看看吧"
     case "notice": return "有一条新提醒"
     default: return "正在忙"
     }
   }
-  var petIndex: Int { source == "Rex" ? 0 : 1 }
+  var petIndex: Int { source == "Rex" || source == ClaudeSource.cli ? 0 : 1 }
   var key: String { source + "." + target }
   var session: String? = nil
+  var claudePID: Int32? = nil
+  var started: Int64? = nil
+  var rexBlock: String? = nil
+  var isClaude: Bool { source == ClaudeSource.cli || source == ClaudeSource.gui }
   let token = UUID()
 }
 struct EventDecoder {
@@ -130,6 +135,12 @@ final class Bubble: NSView {
     more.contentTintColor = .darkGray
     more.toolTip = "下一条提醒"
     addSubview(more)
+    // Give the text area an explicit press action for VoiceOver as well as mouse input.
+    let jump = NSButton(title: "打开提醒会话", target: self, action: #selector(openAlert))
+    jump.isTransparent = true
+    jump.setAccessibilityLabel("打开提醒会话")
+    jump.frame = NSRect(x: 4, y: 4, width: 235, height: 33)
+    addSubview(jump)
   }
   required init?(coder: NSCoder) { fatalError() }
   func update(_ event: Signal) {
@@ -143,6 +154,10 @@ final class Bubble: NSView {
       ? NSColor(srgbRed: 0.07, green: 0.38, blue: 0.29, alpha: 1)
       : NSColor(srgbRed: 0.61, green: 0.28, blue: 0.08, alpha: 1)
     title.stringValue = event.source + "   ·   " + (event.target.isEmpty ? "测试提醒" : "打开会话  ↗")
+    if event.isClaude {
+      let suffix = String(event.target.suffix(4)).uppercased()
+      title.stringValue = event.source + " · " + suffix + " ↗"
+    }
     line.stringValue = event.message
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -151,12 +166,16 @@ final class Bubble: NSView {
   }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) { open?() }
+  @objc func openAlert() { open?() }
   @objc func nextAlert() { cycle?() }
   @objc func dismiss() { close?() }
 }
 final class TerminalAlerts {
   private var rex: Process?, herdr: Process?
   private var poll: Timer?
+  private let claude = ClaudeWatcher()
+  private var claudePoll: Timer?
+  private var lastClaudeBlock = [String: Double]()
   private var decoder = EventDecoder()
   private var pending = [Signal]()
   private var recent: [String: (String, Double)] = [:]
@@ -194,11 +213,18 @@ final class TerminalAlerts {
   }
   func start() {
     sync()
+    let watch = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+      self?.claude.poll { [weak self] e in self?.receive(e) }
+    }
+    watch.tolerance = 0.1
+    claudePoll = watch
+    watch.fire()
     poll = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.sync()
     }
   }
   func stop() {
     poll?.invalidate()
+    claudePoll?.invalidate()
     for p in [rex, herdr] { if let p = p, p.isRunning { p.terminate() } }
     rex = nil
     herdr = nil
@@ -281,9 +307,24 @@ final class TerminalAlerts {
       }
     }
   }
-  private func receive(_ e: Signal) {
+  private func receive(_ incoming: Signal) {
+    var e = incoming
     let now = ProcessInfo.processInfo.systemUptime
     recent = recent.filter { now - $0.value.1 < 60 }
+    lastClaudeBlock = lastClaudeBlock.filter { now - $0.value < 4 }
+    if e.source == "Rex", lastClaudeBlock[e.target] != nil && e.state != "error" { return }
+    if e.source == "Rex" && e.state == "error" {
+      if var item = current, item.rexBlock == e.target {
+        item.state = "error"
+        current = item
+        bubble.update(item)
+        return
+      }
+      if let i = pending.firstIndex(where: { $0.rexBlock == e.target }) {
+        pending[i].state = "error"
+        return
+      }
+    }
     let previous = recent[e.key]
     if e.state == "working" || e.state == "idle" {
       if e.state == "working", previous?.0 != "working", let pet = preferred(e), !pet.nap {
@@ -295,6 +336,22 @@ final class TerminalAlerts {
       return
     }
     recent[e.key] = (e.state, now)
+    if let block = e.rexBlock {
+      if e.state == "done" && recent["Rex." + block]?.0 == "error",
+        now - (recent["Rex." + block]?.1 ?? 0) < 4
+      {
+        e.state = "error"
+      }
+      lastClaudeBlock[block] = now
+      pending.removeAll { $0.source == "Rex" && $0.target == block }
+      count()
+      if current?.source == "Rex" && current?.target == block {
+        current = e
+        last = e
+        bubble.update(e)
+        return
+      }
+    }
     if !e.target.isEmpty { last = e }
     if current?.key == e.key {
       current = e
@@ -337,8 +394,9 @@ final class TerminalAlerts {
     guard !e.target.isEmpty, !busy else { return }
     busy = true
     if current?.token == e.token { bubble.line.stringValue = "正在打开会话…" }
-    let apps = NSWorkspace.shared.runningApplications.filter { $0.localizedName == e.source }
-    if e.source == "Rex" {
+    let owner = e.source == ClaudeSource.cli ? "Rex" : e.source
+    let apps = NSWorkspace.shared.runningApplications.filter { $0.localizedName == owner }
+    if e.source == "Rex" || (e.source == ClaudeSource.cli && e.rexBlock != nil) {
       NSApp.activate(ignoringOtherApps: true)
       apps.first?.activate(options: [])
     }
@@ -349,10 +407,12 @@ final class TerminalAlerts {
         self.busy = false
         var failure = result.failure
         if failure == nil {
-          let app = apps.first { result.pid == nil || $0.processIdentifier == result.pid }
+          let app =
+            result.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+            ?? (e.isClaude ? nil : apps.first)
           if let app {
             if !app.activate(options: []) && !app.isActive { failure = "无法前置窗口，点击重试" }
-          } else if e.source == "Rex" {
+          } else if result.pid != nil || e.source == "Rex" {
             failure = "请打开 Rex 后点击重试"
           }
         }
@@ -370,6 +430,22 @@ final class TerminalAlerts {
     }
   }
   func addMenu(_ menu: NSMenu) {
+    for (source, key) in [
+      (ClaudeSource.cli, ClaudeSource.cliKey), (ClaudeSource.gui, ClaudeSource.guiKey),
+    ] {
+      let enabled = prefs.bool(forKey: key)
+      menu.addItem(
+        Item(source + " 桌宠提醒", enabled) {
+          prefs.set(!enabled, forKey: key)
+          if enabled {
+            self.pending.removeAll { $0.source == source }
+            self.count()
+            if self.last?.source == source { self.last = nil }
+            if source == ClaudeSource.cli { self.lastClaudeBlock.removeAll() }
+            if self.current?.source == source { self.dismiss() }
+          }
+        })
+    }
     for source in ["Rex", "Herdr"] {
       let key = source.lowercased() + "Alerts"
       let enabled = prefs.bool(forKey: key)
@@ -405,13 +481,20 @@ final class TerminalAlerts {
   }
 }
 
-private struct RouteResult {
+struct RouteResult {
   var pid: pid_t?
   var failure: String?
 }
 
-private func request(_ app: String, _ args: [String]) -> Data? {
-  guard let p = cli(app, args + (app == "Rex" ? ["--autostart=false", "--timeout=8s"] : [])) else {
+func request(_ app: String, _ args: [String]) -> Data? {
+  guard
+    let p = cli(
+      app,
+      args
+        + (app == "Rex"
+          ? ["--autostart=false"]
+            + (args.contains(where: { $0.hasPrefix("--timeout=") }) ? [] : ["--timeout=8s"]) : []))
+  else {
     return nil
   }
   let pipe = Pipe()
@@ -436,6 +519,14 @@ func isFocused(_ info: [String: Any], _ session: String, _ window: String, _ blo
   }
 }
 private func route(_ e: Signal, pids: Set<pid_t>) -> RouteResult {
+  if e.source == ClaudeSource.gui { return openMagpie(e) }
+  if e.source == ClaudeSource.cli {
+    guard let block = resolveCLI(e) else { return focusTerminal(e) }
+    guard let pid = e.claudePID, let process = ClaudeStore().process(pid),
+      process.sessionId == e.target, process.startedAt == e.started, rexHas(pid, in: block)
+    else { return RouteResult(failure: "原 CLI 会话已结束") }
+    return route(Signal(source: "Rex", target: block, state: e.state), pids: pids)
+  }
   let missing = RouteResult(failure: "原面板不可用，点击重试")
   if e.source == "Herdr" {
     return request("Herdr", ["agent", "focus", e.target]) == nil ? missing : RouteResult()

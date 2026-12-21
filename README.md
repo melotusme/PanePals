@@ -1,6 +1,6 @@
 # PanePals
 
-可以拖动、散步、打盹的桌面伙伴。macOS 版能把 Rex 和 Herdr 的任务状态显示成可点击的气泡。形象从本地文件夹载入，支持同时显示多个角色。没有有效形象包时，程序会显示内置的「芽芽」。
+可以拖动、散步、打盹的桌面伙伴。macOS 版能把 Claude Code CLI、Claude Magpie、Rex 和 Herdr 的任务状态显示成可点击的气泡。形象从本地文件夹载入，支持同时显示多个角色。没有有效形象包时，程序会显示内置的「芽芽」。
 
 ## 安装
 
@@ -8,7 +8,7 @@
 
 | 平台 | 下载和运行 | 提醒支持 |
 | --- | --- | --- |
-| macOS 13+，Apple 芯片或 Intel | [通用 ZIP](https://github.com/melotusme/PanePals/releases/latest/download/PanePals-macOS.zip) 解压后将 PanePals.app 拖到个人应用程序文件夹，双击启动。通过菜单栏爱心或右键进入设置 | Rex、Herdr |
+| macOS 13+，Apple 芯片或 Intel | [通用 ZIP](https://github.com/melotusme/PanePals/releases/latest/download/PanePals-macOS.zip) 解压后将 PanePals.app 拖到个人应用程序文件夹，双击启动。通过菜单栏爱心或右键进入设置 | Claude Code CLI、Claude Magpie、Rex、Herdr |
 | Windows x64 | 下载 [EXE](https://github.com/melotusme/PanePals/releases/latest/download/PanePals-windows-x64.exe) 到独立文件夹并双击，右键打开菜单 | 独立桌宠 |
 | Linux Wayland，支持 layer-shell 的桌面 | 下载 [压缩包](https://github.com/melotusme/PanePals/releases/latest/download/PanePals-linux.tar.gz)，解压到空目录并运行 `bash install-linux.sh`。在应用菜单启动 PanePals。需要 Python 3、PyGObject、GTK4、gtk4-layer-shell 及 OpenSSL 3 | Herdr |
 
@@ -22,6 +22,15 @@ macOS 包采用本地临时签名，未经过 Apple 公证。Windows 包未做 A
 - Mac 气泡保留至成功跳转、关闭或清空。相同目标更新原气泡，多个目标可点右上角的数量轮换。提醒仅保存在运行内存中，退出程序会清空。
 - Herdr 每三秒轮询默认会话，可能漏掉短暂状态。点击后请求 agent focus，承载它的终端可能需要手动前置。
 
+### Claude Code CLI 和 Claude Magpie（macOS）
+
+在菜单栏爱心中分别开启「Claude CLI 桌宠提醒」和「Claude Magpie 桌宠提醒」。打开后从当前状态开始，已有空闲会话不补发历史提醒。气泡显示会话标识末四位，实际跳转使用完整标识。多条提醒可轮换，同一会话的新状态会更新原气泡。
+
+- **Claude Code CLI** 读取本机交互会话的状态。推荐使用 Rex，开启其 Remote Control 后可跨会话、窗口和分屏返回原进程。点击时重新核对进程、启动时间和会话 ID，旧进程结束后不自动重开。Terminal 和 iTerm2 直接运行的本地会话会尝试按 tty 选择标签页，可能需要允许自动化。其他终端、SSH 和嵌套复用器无法保证定位。CLI 从忙碌回到空闲表示本轮结束，不代表每个工具调用都成功。
+- **Claude Magpie** 支持由 Magpie 创建的独立 Claude Desktop 启动器中的本地 Code 会话。点击后向启动器内的客户端发送精确的本地会话链接，回读该会话的聚焦时间。已归档、标识冲突或未确认聚焦时保留提醒供重试。普通 Claude 聊天、Cowork、云端会话不在支持范围。
+- **本地数据** 每约 0.7 秒检查会话状态文件。CLI 默认使用 `~/.claude/sessions`，也支持启动 PanePals 时指定 `CLAUDE_CONFIG_DIR`。Magpie 使用 `~/.claude-magpie-desktop/sessions` 和 `~/Library/Application Support/Claude-Magpie-3p/claude-code-sessions`。只解析定位所需的标识、进程、状态和时间字段，不修改 Claude 配置、Hooks、API 地址或会话文件。关闭相应开关即可停止监听。
+- **兼容性** 依赖客户端提供的本地状态字段和深链。短暂的中间状态可能漏过。已在 Claude Code 2.1.353 和 Claude Magpie 内置 Claude Desktop 18.57950.2 上验证，其他版本可能有差异。
+
 ## 添加形象
 
 Mac 在爱心菜单选择「添加本地形象…」，可多选已解压的文件夹。同名但内容不同的包会保留原文件。也可直接将新文件夹放入以下目录，Mac 选择「重新载入形象」，其他平台重启程序。
@@ -29,7 +38,7 @@ Mac 在爱心菜单选择「添加本地形象…」，可多选已解压的文�
 | 平台 | 形象目录 |
 | --- | --- |
 | macOS | `~/Library/Application Support/PanePals/Packs/` |
-| Windows | `%LOCALAPPDATA%\PanePals\Packs\` |
+| Windows | `%LOCALAPPDATA%\PanePals\Packs` |
 | Linux | `~/.local/share/panepals/Packs/` |
 
 每个目录代表一个角色。目录名和 pet.json 的 id 一致，以小写字母或数字开头，可含下划线和短横线，总长不超过 64。displayName 为 1 至 40 个字符的可读名称。例如在 mint 目录中放入如下 pet.json 和 24 张透明 PNG。

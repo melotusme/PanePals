@@ -332,6 +332,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 if CommandLine.arguments.contains("--verify") {
   testAlerts()
+  try testClaude()
   testUpdates()
   let tmp = fm.temporaryDirectory.appendingPathComponent(
     UUID().uuidString.replacingOccurrences(of: "-", with: ""))
