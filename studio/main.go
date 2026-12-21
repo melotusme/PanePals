@@ -30,7 +30,7 @@ func main() {
 		return
 	}
 	n, err := strconv.Atoi(a[1])
-	if a[0] != "play" || err != nil || n < 0 || n > 2 {
+	if a[0] != "play" || err != nil || n < 0 || n >= play.SceneCount {
 		os.Exit(2)
 	}
 	stage := play.New(n, cast)

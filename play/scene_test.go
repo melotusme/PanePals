@@ -3,13 +3,15 @@ package play
 import (
 	"bytes"
 	"encoding/json"
-	"golang.org/x/image/webp"
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/image/webp"
 )
 
 func testCast() Cast {
@@ -37,7 +39,7 @@ func TestSizes(t *testing.T) {
 func TestStage(t *testing.T) {
 	c := testCast()
 	for n := 1; n <= 2; n++ {
-		for k := 0; k <= Bounce; k++ {
+		for k := 0; k < SceneCount; k++ {
 			s := New(k, c[:n])
 			var prev []byte
 			for _, u := range []float64{0, .78, 1.065, 2.6, 3.3, s.Duration() - .2} {
@@ -99,5 +101,46 @@ func TestPair(t *testing.T) {
 	os.WriteFile(meta, []byte("existing"), 0600)
 	if _, e := Export(c, root, false); e == nil {
 		t.Fatal("overwrote manifest")
+	}
+}
+
+func TestTossContacts(t *testing.T) {
+	for _, solo := range []bool{false, true} {
+		for j := 0; j < 4; j++ {
+			from, to := j%2, 1-j%2
+			if solo {
+				from, to = 0, 0
+			}
+			start := float64(j) * tossPeriod
+			for _, event := range []struct {
+				at     float64
+				player int
+			}{{start + release, from}, {start + catchTime, to}} {
+				wrist := bagPoint(event.player, event.at, solo)
+				for _, offset := range []float64{-.0001, 0, .0001} {
+					p, _ := flight(event.at+offset, solo)
+					if math.Hypot(p.x-wrist.x, p.y-wrist.y) > .2 {
+						t.Fatalf("lost wrist at %f: %v vs %v", event.at, p, wrist)
+					}
+				}
+			}
+			a, _ := flight(start+release, solo)
+			b, _ := flight(start+catchTime, solo)
+			top, _ := flight(start+(release+catchTime)/2, solo)
+			if top.y < 30 || top.y > min(a.y, b.y)-100 || !solo && math.Abs(b.x-a.x) < 240 {
+				t.Fatal("invalid arc", a, top, b)
+			}
+		}
+	}
+}
+
+func TestRandomAccess(t *testing.T) {
+	for k := 0; k < SceneCount; k++ {
+		s := New(k, testCast())
+		before := s.Frame(1.15)
+		s.Frame(2.4)
+		if !bytes.Equal(before.Pix, s.Frame(1.15).Pix) {
+			t.Fatal("frame depends on playback order", k)
+		}
 	}
 }

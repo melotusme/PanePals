@@ -41,9 +41,17 @@ final class Playground: NSImageView {
     let team = Array(selected.prefix(2))
     if renderer != nil { menu.addItem(Item("结束游乐场") { self.stop() }) }
     guard !team.isEmpty else { return }
-    let labels = team.count == 2 ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床"] : ["荡秋千", "滑滑梯", "跳蹦床"]
+    let labels =
+      team.count == 2
+      ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包"]
+      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包"]
+    let games = NSMenu()
+    let entry = NSMenuItem(
+      title: team.count == 2 ? "游乐场 · 双人" : "游乐场 · 单人", action: nil, keyEquivalent: "")
+    entry.submenu = games
+    menu.addItem(entry)
     for (n, label) in labels.enumerated() {
-      menu.addItem(Item(label) { self.play(n, team) })
+      games.addItem(Item(label) { self.play(n, team) })
     }
     if team.count == 2 {
       let pair = team.sorted { $0.index < $1.index }
@@ -71,7 +79,7 @@ final class Playground: NSImageView {
           NSWorkspace.shared.open(root)
           alert("已导出双人搭档", "请在 Orca 中选择 duo- 开头的 .codex-pet 文件夹中的 pet.json。")
         } else {
-          alert("已安装双人搭档", "请在 Codex 的伙伴设置里刷新并选择「双人搭档」。")
+          alert("已安装双人搭档", "请在 Codex 的伙伴设置里刷新并选择「双人搭档 · 默契版」。")
         }
       }
     }

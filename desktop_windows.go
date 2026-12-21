@@ -399,13 +399,17 @@ func (p *pet) menu() {
 		u("AppendMenuW", m, flags, id, str(s))
 	}
 	actors := p.participants()
-	labels := []string{"荡秋千", "滑滑梯", "跳蹦床"}
+	title := "游乐场 · 单人"
+	labels := [play.SceneCount]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包"}
 	if len(actors) == 2 {
-		labels = []string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床"}
+		title = "游乐场 · 双人"
+		labels = [play.SceneCount]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包"}
 	}
+	games := u("CreatePopupMenu")
 	for i, v := range labels {
-		add(uintptr(20+i), v, false)
+		u("AppendMenuW", games, 0, uintptr(20+i), str(v))
 	}
+	u("AppendMenuW", m, 16, games, str(title))
 	sub := u("CreatePopupMenu")
 	for i, v := range play.Heights {
 		label := fmt.Sprintf("%d px", v)
@@ -435,8 +439,8 @@ func (p *pet) menu() {
 	on, _ := login(false)
 	add(12, "登录时启动", on)
 	if len(actors) == 2 {
-		add(23, "安装双人组合到 Codex", false)
-		add(24, "导出双人组合给 Orca", false)
+		add(30, "安装双人组合到 Codex", false)
+		add(31, "导出双人组合给 Orca", false)
 	}
 	add(13, "安装单人形象到 ChatGPT / Codex", false)
 	add(14, "打开 Orca 导入目录", false)
@@ -450,13 +454,13 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 	switch cmd {
 	case 0:
 		return
-	case 20, 21, 22:
+	case 20, 21, 22, 23, 24, 25, 26:
 		startShow(actors, int(cmd)-20)
-	case 23, 24:
-		if err := export(cmd == 24, actors); err != nil {
+	case 30, 31:
+		if err := export(cmd == 31, actors); err != nil {
 			notice(err.Error())
-		} else if cmd == 23 {
-			notice("已安装「双人搭档」，请在 Codex 的伙伴设置中选择。")
+		} else if cmd == 30 {
+			notice("已安装「双人搭档 · 默契版」，请在 Codex 的伙伴设置中选择。")
 		} else {
 			notice("请在 Orca 中导入此文件夹的 pet.json。")
 		}
@@ -631,7 +635,7 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--verify-scenes" {
 		loadPacks()
 		cast := play.Cast(frames[:min(len(frames), 2)])
-		for i := 0; i < 3; i++ {
+		for i := 0; i < play.SceneCount; i++ {
 			st := play.New(i, cast)
 			for _, t := range []float64{0, 1.07, 2.5, st.Duration() - .1} {
 				if st.Frame(t).Bounds().Dx() != play.W {

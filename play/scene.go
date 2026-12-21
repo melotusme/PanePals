@@ -2,12 +2,11 @@
 package play
 
 import (
-	"github.com/fogleman/gg"
-	xd "golang.org/x/image/draw"
-	"golang.org/x/image/math/f64"
 	"image"
 	"image/draw"
 	"math"
+
+	"github.com/fogleman/gg"
 )
 
 const W, H, FPS = 864, 576, 24
@@ -15,6 +14,11 @@ const (
 	Swing = iota
 	Slide
 	Bounce
+	Dig
+	Castle
+	Kite
+	Bag
+	SceneCount
 )
 
 type Cast [][24]image.Image
@@ -184,179 +188,52 @@ func New(kind int, cast Cast) *Stage {
 		}
 		grass(f, 110, 527)
 		grass(f, 733, 527)
+	case Dig, Castle:
+		sandbox(c, f)
+	case Kite, Bag:
+		meadow(c)
 	}
 	return s
 }
 func clamp(t float64) float64 { return min(1, max(0, t)) }
 func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
-	if s.Kind == Slide {
-		return float64(len(s.Cast))*3.6 + .55
+	switch s.Kind {
+	case Slide:
+		return float64(len(s.Cast))*3.6 + 1.05
+	case Dig, Castle:
+		return 8.5
+	case Kite:
+		return 8
+	case Bag:
+		return tossPeriod * 4
+	case Swing:
+		return 7.2
 	}
-	return 6.4
+	return 6.5
 }
 
-// (x,y) is the contact point at the base of a standard pose, not the image center.
-func actor(dst *image.RGBA, im image.Image, x, y, h, angle, stretch float64, flip bool) {
-	b := im.Bounds()
-	sx := h * 192 / 208 / float64(b.Dx())
-	sy := h * stretch / float64(b.Dy())
-	if flip {
-		sx = -sx
-	}
-	sn, cs := math.Sincos(angle)
-	a, d := cs*sx, sn*sx
-	v, e := -sn*sy, cs*sy
-	u, w := float64(b.Dx())/2, float64(b.Dy())*.956
-	xd.BiLinear.Transform(dst, f64.Aff3{a, v, x - a*u - v*w, d, e, y - d*u - e*w}, im, b, draw.Over, nil)
-}
-func jumpPose(dst *image.RGBA, im image.Image, x, y, sag float64, flip bool) {
-	if sag < .01 {
-		actor(dst, im, x, y, 242, 0, 1, flip)
-		return
-	}
-	b := im.Bounds()
-	hip := int(float64(b.Dy()) * .64)
-	if hip == 0 {
-		actor(dst, im, x, y, 242, 0, 1, flip)
-		return
-	}
-	scale := 242 / float64(b.Dy())
-	sx := 242. * 192 / 208 / float64(b.Dx())
-	if flip {
-		sx = -sx
-	}
-	tx := x - sx*float64(b.Dx())*.5
-	leg := scale * (1 - .40*sag)
-	waist := y - leg*(float64(b.Dy())*.956-float64(hip))
-	for i, r := range []image.Rectangle{image.Rect(0, 0, b.Dx(), hip), image.Rect(0, hip, b.Dx(), b.Dy())} {
-		sy := scale
-		if i == 1 {
-			sy = leg
-		}
-		xd.BiLinear.Transform(dst, f64.Aff3{sx, 0, tx, 0, sy, waist - sy*float64(hip)}, im, r, draw.Over, nil)
-	}
-}
 func (s *Stage) Frame(t float64) *image.RGBA {
 	im := image.NewRGBA(s.back.Bounds())
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
 	switch s.Kind {
 	case Swing:
-		// Pendulum with two parallel ropes. The helper steps in at the rear turning point.
-		q := t * 2 * pi / 2.13
-		a := .405 * math.Cos(q)
-		x, y := 466+392*math.Sin(a), 68+392*math.Cos(a)
-		if len(s.Cast) > 1 {
-			near := ease((-math.Cos(q) - .38) / .59)
-			pose := 9
-			if near > .08 {
-				pose = 10
-				if near > .55 {
-					pose = 13
-				}
-			}
-			actor(im, s.Cast[1][pose], 98+near*43, 525, 259, .02+.13*near, 1, false)
-		}
-		for _, off := range []float64{-110, 110} {
-			bar(c, gold, 7, 466+off, 62, x+off, y)
-			bolt(c, 466+off, 61)
-		}
-		bar(c, teal, 25, x-121, y+4, x+121, y+4)
-		line(c, foam, 6, x-118, y-3, x+118, y-3)
-		n := 0
-		if math.Cos(q) > .5 {
-			n = 2
-		} else if math.Sin(q) > .98 {
-			n = 1
-		}
-		actor(im, s.Cast[0][n], x, y-4, 273, -a*.22, 1, false)
-		for _, off := range []float64{-110, 110} {
-			bolt(c, x+off, y+3)
-		}
-		if math.Cos(q) < -.94 && len(s.Cast) > 1 {
-			star(c, 232, 345, 13, gold)
-		}
+		s.swing(im, c, t)
 	case Slide:
-		// Each participant climbs from the queue, accelerates down the curve, and clears the exit.
-		for i := 0; i < len(s.Cast); i++ {
-			f := s.Cast[i]
-			u := t - float64(i)*3.6
-			switch {
-			case u < 0:
-				pose := 0
-				if math.Mod(t, 1.9) > 1.75 {
-					pose = 1
-				}
-				actor(im, f[pose], 68, 543, 182, 0, 1, false)
-			case u < 1.25:
-				r := ease(u / 1.25)
-				approach := 1.
-				if i > 0 {
-					approach = ease(u / .36)
-				}
-				actor(im, f[9+int(u*10)%6], 68+93*approach+85*r, 543-95*approach-173*r-12*math.Abs(math.Sin(4*pi*r)), 182+37*approach, .07, 1, false)
-			case u < 1.72:
-				actor(im, f[0], 246+47*ease((u-1.25)/.47), 276, 227, 0, 1, false)
-			case u < 3:
-				r := clamp((u - 1.72) / 1.28)
-				r = r * r * (2 - r)
-				x, y := ramp(r)
-				actor(im, f[2], x, y-11, 227, -.12*math.Sin(pi*r), 1, false)
-				if r > .45 && r < .9 {
-					star(c, x-111, y-105, 14, gold)
-					star(c, x-141, y-83, 9, foam)
-				}
-			default:
-				// The landing is drawn over the guard rail below.
-			}
-		}
+		s.slide(im, c, t, false)
 	case Bounce:
-		phase := math.Mod(t, 1.28) / 1.28
-		// Contact takes 22% of a cycle. The mat and both sets of feet move together.
-		sag := math.Sin(pi * clamp(phase/.22))
-		air := clamp((phase - .22) / .78)
-		rise := 4 * air * (1 - air)
-		y := 440 + 24*sag - 173*rise
-		oval(c, "#405B78", 432, 435+17*sag, 240, 25+5*sag)
-		line(c, "#779AB1", 4, 217, 435, 432, 435+24*sag)
-		line(c, "#779AB1", 4, 432, 435+24*sag, 647, 435)
-		for i, f := range s.Cast {
-			x := 432.
-			if len(s.Cast) > 1 {
-				x += (float64(i)*2 - 1) * 68
-			}
-			// Flex below the waist while keeping the hands and faces in proportion.
-			jumpPose(im, f[16], x, y, sag, i == 1)
-		}
-		if rise > .5 {
-			for i := 0; i < 3; i++ {
-				x := 179 + float64(i)*22
-				star(c, x, 350-70*rise+float64(i)*28, 14*rise, lemon)
-				star(c, W-x, 343-70*rise+float64(i)*28, 14*rise, coral)
-			}
-		}
+		s.bounce(im, c, t)
+	case Dig, Castle:
+		s.sand(im, c, t)
+	case Kite:
+		s.kite(im, c, t)
+	case Bag:
+		s.toss(im, c, t)
 	}
 	draw.Draw(im, im.Bounds(), s.front, image.Point{}, draw.Over)
 	if s.Kind == Slide {
-		for i, f := range s.Cast {
-			u := t - float64(i)*3.6 - 3
-			if u < 0 {
-				continue
-			}
-			if u < .36 {
-				r := ease(u / .36)
-				actor(im, f[2], 769-23*r, 484+60*r, 227, -.1*r, 1, false)
-			} else if i == 0 && len(s.Cast) > 1 && u < 1.65 {
-				actor(im, f[9+int(u*8)%6], 746-340*ease((u-.36)/1.29), 544, 217, 0, 1, true)
-			} else {
-				x := 746.
-				if i == 0 && len(s.Cast) > 1 {
-					x = 406
-				}
-				actor(im, f[3+int(t*4)%2], x, 544, 217, 0, 1, false)
-			}
-		}
+		s.slide(im, c, t, true)
 	}
 	return im
 }
