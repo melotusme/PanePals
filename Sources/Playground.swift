@@ -1,0 +1,153 @@
+import Cocoa
+
+// A single transparent panel keeps both performers on the same animation clock.
+final class Playground: NSImageView {
+  let panel = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered, defer: false)
+  private var renderer: Process?
+  private var actors = [Pet]()
+  static var helper: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Stage") }
+  init() {
+    super.init(frame: .zero)
+    imageScaling = .scaleProportionallyUpOrDown
+    panel.contentView = self
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.hidesOnDeactivate = false
+    panel.isReleasedWhenClosed = false
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    setAccessibilityLabel("游乐场，点击结束")
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { stop() }
+  override func rightMouseDown(with event: NSEvent) { stop() }
+  func stop() {
+    if let p = renderer, p.isRunning { p.terminate() }
+    renderer = nil
+    panel.orderOut(nil)
+    image = nil
+    for pet in actors where pet.visible { pet.panel.orderFrontRegardless() }
+    actors.removeAll()
+  }
+  func contains(_ pet: Pet) -> Bool { actors.contains { $0 === pet } }
+  func addMenu(_ menu: NSMenu, active: Int?) {
+    var selected = controller.pets.filter { $0.visible }
+    if let active, let i = selected.firstIndex(where: { $0.index == active }) {
+      selected.swapAt(0, i)
+    }
+    let team = Array(selected.prefix(2))
+    if renderer != nil { menu.addItem(Item("结束游乐场") { self.stop() }) }
+    guard !team.isEmpty else { return }
+    let labels = team.count == 2 ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床"] : ["荡秋千", "滑滑梯", "跳蹦床"]
+    for (n, label) in labels.enumerated() {
+      menu.addItem(Item(label) { self.play(n, team) })
+    }
+    if team.count == 2 {
+      let pair = team.sorted { $0.index < $1.index }
+      for orca in [false, true] {
+        menu.addItem(
+          Item(orca ? "导出双人组合给 Orca…" : "安装双人组合到 Codex…") {
+            self.export(pair, orca: orca)
+          })
+      }
+    }
+  }
+  private func export(_ team: [Pet], orca: Bool) {
+    let root =
+      orca ? packsRoot.deletingLastPathComponent().appendingPathComponent("Orca") : petHome()
+    let p = Process()
+    p.executableURL = Self.helper
+    p.arguments =
+      [orca ? "orca" : "pair", root.path] + team.compactMap { packs[$0.index].dir?.path }
+    p.standardOutput = FileHandle.nullDevice
+    p.terminationHandler = { proc in
+      DispatchQueue.main.async {
+        if proc.terminationStatus != 0 {
+          alert("组合导出失败", "请检查本地形象和导出目录。已有的同名文件会保留。")
+        } else if orca {
+          NSWorkspace.shared.open(root)
+          alert("已导出双人搭档", "请在 Orca 中选择 duo- 开头的 .codex-pet 文件夹中的 pet.json。")
+        } else {
+          alert("已安装双人搭档", "请在 Codex 的伙伴设置里刷新并选择「双人搭档」。")
+        }
+      }
+    }
+    do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
+  }
+  func play(_ kind: Int, _ team: [Pet]) {
+    stop()
+    guard let first = team.first else { return }
+    let p = Process()
+    let pipe = Pipe()
+    p.executableURL = Self.helper
+    p.arguments = ["play", String(kind)] + team.compactMap { packs[$0.index].dir?.path }
+    p.standardOutput = pipe
+    do { try p.run() } catch {
+      alert("无法启动游乐场", error.localizedDescription)
+      return
+    }
+    let bounds = first.boundsOnScreen
+    let old = first.panel.frame
+    let width = min(bounds.width - 12, (bounds.height - 12) * 1.5, max(420, old.height * 3), 1296)
+    let height = width / 1.5
+    panel.setFrame(
+      NSRect(
+        x: max(bounds.minX, min(bounds.maxX - width, old.midX - width / 2)),
+        y: max(bounds.minY, min(bounds.maxY - height, old.minY)), width: width, height: height),
+      display: false)
+    panel.level = first.panel.level
+    panel.alphaValue = first.panel.alphaValue
+    panel.ignoresMouseEvents = first.panel.ignoresMouseEvents
+    actors = team
+    renderer = p
+    // Wait for the first complete frame before hiding the original pet windows.
+    DispatchQueue.global(qos: .userInitiated).async {
+      let source = pipe.fileHandleForReading
+      let length = 864 * 576 * 4
+      var count = 0
+      var start = 0.0
+      while p.isRunning || count > 0 {
+        var bytes = Data()
+        while bytes.count < length {
+          guard let chunk = try? source.read(upToCount: length - bytes.count), !chunk.isEmpty else {
+            break
+          }
+          bytes.append(chunk)
+        }
+        guard bytes.count == length, let provider = CGDataProvider(data: bytes as CFData),
+          let cg = CGImage(
+            width: 864, height: 576, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 864 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { break }
+        let now = ProcessInfo.processInfo.systemUptime
+        if count == 0 { start = now }
+        let delay = start + Double(count) / 24 - now
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        let keep = DispatchQueue.main.sync { () -> Bool in
+          guard self.renderer === p else { return false }
+          self.image = NSImage(cgImage: cg, size: NSSize(width: 864, height: 576))
+          if count == 0 {
+            for pet in team { pet.panel.orderOut(nil) }
+            self.panel.orderFrontRegardless()
+          }
+          return true
+        }
+        if !keep { break }
+        count += 1
+      }
+      try? source.close()
+      p.waitUntilExit()
+      DispatchQueue.main.async {
+        if self.renderer === p {
+          self.stop()
+          if p.terminationStatus != 0 { alert("游乐场播放失败", "请检查本地形象文件是否完整。") }
+        }
+      }
+    }
+  }
+}

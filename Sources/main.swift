@@ -70,7 +70,7 @@ final class Pet: NSImageView {
   required init?(coder: NSCoder) { fatalError() }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   func resize(reset: Bool) {
-    let h = CGFloat(prefs.integer(forKey: "size"))
+    let h = min(CGFloat(prefs.integer(forKey: "size")), NSScreen.main!.visibleFrame.height - 26)
     let w = h * 192 / 208
     let screen = NSScreen.main!.visibleFrame
     let cols = max(1, Int((screen.width - 20) / w))
@@ -202,7 +202,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   var timer: Timer?
   lazy var alerts = TerminalAlerts()
-  func applicationWillTerminate(_ notification: Notification) { alerts.stop() }
+  lazy var playground = Playground()
+  func applicationWillTerminate(_ notification: Notification) {
+    playground.stop()
+    alerts.stop()
+  }
   func applicationDidFinishLaunching(_ notification: Notification) {
     prefs.register(defaults: ["size": 172, "alpha": 1.0, "top": true])
     reloadPacks()
@@ -212,7 +216,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     bar.menu?.delegate = self
     timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { _ in
       let now = ProcessInfo.processInfo.systemUptime
-      for pet in self.pets { pet.tick(now) }
+      for pet in self.pets where !self.playground.contains(pet) { pet.tick(now) }
     }
     timer?.tolerance = 0.008
     alerts.start()
@@ -220,6 +224,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   lazy var updater = Updater()
   func reloadPacks() {
+    playground.stop()
     for pet in pets {
       pet.panel.orderOut(nil)
       pet.panel.contentView = nil
@@ -235,7 +240,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       menu.addItem(item)
     }
   }
-  func refresh(_ reset: Bool = false) { for pet in pets { pet.resize(reset: reset) } }
+  func refresh(_ reset: Bool = false) {
+    playground.stop()
+    for pet in pets { pet.resize(reset: reset) }
+  }
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
@@ -248,9 +256,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     }
     menu.addItem(.separator())
+    playground.addMenu(menu, active: active)
     for (i, name) in ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"].enumerated() {
       menu.addItem(
         Item(name) {
+          self.playground.stop()
           for p in self.pets where active == nil || active == p.index { p.performAction(i) }
         })
     }
@@ -263,7 +273,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     }
     for (name, key, values) in [
-      ("大小", "size", [124, 172, 228]), ("不透明度", "alpha", [60, 80, 100]),
+      ("大小", "size", [96, 124, 148, 172, 200, 228, 256, 288, 320, 384, 448, 512, 576, 640, 768]),
+      ("不透明度", "alpha", [60, 80, 100]),
     ] {
       let root = NSMenuItem(title: name, action: nil, keyEquivalent: "")
       let sub = NSMenu()
@@ -273,7 +284,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(
           Item("\(n)" + (a ? "%" : " pt"), prefs.double(forKey: key) == v) {
             prefs.set(v, forKey: key)
-            self.refresh()
+            self.refresh(!a)
           })
       }
       root.submenu = sub

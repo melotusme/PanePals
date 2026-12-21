@@ -11,3 +11,10 @@
 !/desktop_windows.go
 !/panepals.py
 !/install-linux.sh
+!/go.mod
+!/go.sum
+!/play/
+!/play/*.go
+!/studio/
+!/studio/*.go
+!/THIRD_PARTY.md

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"fmt"
+	"github.com/melotusme/PanePals/play"
+	xd "golang.org/x/image/draw"
 	"image"
 	"image/png"
 	"os"
@@ -26,7 +28,7 @@ import (
 	"unsafe"
 )
 
-//go:embed .build/sprout/*.png
+//go:embed .build/sprout/*.png THIRD_PARTY.md
 var assets embed.FS
 var names, titles []string
 var packsRoot string
@@ -70,6 +72,7 @@ type msg struct {
 }
 type pet struct {
 	hwnd            uintptr
+	w, h            int32
 	idx             int
 	pos             pt
 	shown, nap      bool
@@ -81,11 +84,37 @@ type pet struct {
 var pets []*pet
 var frames [][24]image.Image
 var area rect
-var width, height int32 = 168, 182
+var preset int
 
+type monitorInfo struct {
+	Size         uint32
+	Screen, Work rect
+	Flags        uint32
+}
+
+func monitor(hwnd uintptr) monitorInfo {
+	var m monitorInfo
+	m.Size = uint32(unsafe.Sizeof(m))
+	if u("GetMonitorInfoW", u("MonitorFromWindow", hwnd, 2), ptr(&m)) == 0 {
+		m.Screen = area
+		m.Work = area
+	}
+	return m
+}
+func (p *pet) size(m monitorInfo) {
+	p.h = int32(play.Height(preset, int(m.Screen.r-m.Screen.l), int(m.Screen.b-m.Screen.t)))
+	p.h = min(p.h, m.Work.b-m.Work.t-20)
+	p.w = p.h * 192 / 208
+}
 func (p *pet) draw(n int, mirror bool) {
-	im := frames[p.idx][n]
-	size := pt{width, height}
+	p.paint(frames[p.idx][n], p.pos, pt{p.w, p.h}, mirror)
+	p.last = n
+}
+func (p *pet) paint(im image.Image, pos, size pt, mirror bool) {
+	width, height := size.x, size.y
+	if width <= 0 || height <= 0 {
+		return
+	}
 	src := pt{}
 	dc := g("CreateCompatibleDC", 0)
 	defer g("DeleteDC", dc)
@@ -96,27 +125,102 @@ func (p *pet) draw(n int, mirror bool) {
 		return
 	}
 	prev := g("SelectObject", dc, bm)
+	dest := &image.RGBA{Pix: unsafe.Slice((*byte)(bits), int(width*height*4)), Stride: int(width) * 4, Rect: image.Rect(0, 0, int(width), int(height))}
+	xd.ApproxBiLinear.Scale(dest, dest.Rect, im, im.Bounds(), xd.Src, nil)
 	pixels := unsafe.Slice((*uint32)(bits), int(width*height))
 	for y := 0; y < int(height); y++ {
-		for x := 0; x < int(width); x++ {
-			i := x
-			if mirror {
-				i = int(width) - 1 - x
+		row := pixels[y*int(width) : (y+1)*int(width)]
+		if mirror {
+			for a, b := 0, len(row)-1; a < b; a, b = a+1, b-1 {
+				row[a], row[b] = row[b], row[a]
 			}
-			r, bg, b, a := im.At(i*im.Bounds().Dx()/int(width), y*im.Bounds().Dy()/int(height)).RGBA()
-			pixels[y*int(width)+x] = (a>>8)<<24 | (r>>8)<<16 | (bg>>8)<<8 | b>>8
+		}
+		for i, v := range row {
+			row[i] = v&0xff00ff00 | (v&255)<<16 | (v>>16)&255
 		}
 	}
 	blend := [4]byte{0, 0, 255, 1}
-	u("UpdateLayeredWindow", p.hwnd, 0, ptr(&p.pos), ptr(&size), dc, ptr(&src), 0, ptr(&blend), 2)
+	u("UpdateLayeredWindow", p.hwnd, 0, ptr(&pos), ptr(&size), dc, ptr(&src), 0, ptr(&blend), 2)
 	g("SelectObject", dc, prev)
 	g("DeleteObject", bm)
-	p.last = n
 }
 func (p *pet) moveHome() {
-	cols := max(1, int((area.r-area.l-24)/width))
-	rows := max(1, int((area.b-area.t-15)/height))
-	p.pos = pt{area.r - width*int32(1+p.idx%cols) - 24, area.b - height*int32(1+(p.idx/cols)%rows) - 15}
+	m := monitor(p.hwnd)
+	p.size(m)
+	a := m.Work
+	cols := max(1, int((a.r-a.l-24)/p.w))
+	rows := max(1, int((a.b-a.t-15)/p.h))
+	p.pos = pt{a.r - p.w*int32(1+p.idx%cols) - 24, a.b - p.h*int32(1+(p.idx/cols)%rows) - 15}
+}
+func scaleFile() string { return filepath.Join(packsRoot, "..", "height.txt") }
+func resizeAll(n int) {
+	preset = n
+	if err := os.WriteFile(scaleFile(), []byte(strconv.Itoa(n)), 0600); err != nil {
+		notice("无法保存大小，本次运行生效。")
+	}
+	for _, p := range pets {
+		p.moveHome()
+		p.draw(p.last, false)
+	}
+}
+
+type show struct {
+	actors    []*pet
+	scene     *play.Stage
+	start     time.Time
+	pos, size pt
+}
+
+var current *show
+
+func (p *pet) participants() []*pet {
+	a := []*pet{p}
+	for _, v := range pets {
+		if v != p && v.shown {
+			return append(a, v)
+		}
+	}
+	return a
+}
+func startShow(actors []*pet, kind int) {
+	stopShow()
+	p := actors[0]
+	a := monitor(p.hwnd).Work
+	w := min(max(480, p.h*3), a.r-a.l-12, (a.b-a.t-12)*3/2, 1728)
+	h := w * 2 / 3
+	x := max(a.l, min(a.r-w, p.pos.x+p.w/2-w/2))
+	y := max(a.t, min(a.b-h, p.pos.y+p.h-h))
+	cast := play.Cast{frames[p.idx]}
+	if len(actors) == 2 {
+		other := actors[1]
+		cast = append(cast, frames[other.idx])
+		u("ShowWindow", other.hwnd, 0)
+	}
+	current = &show{actors, play.New(kind, cast), time.Now(), pt{x, y}, pt{w, h}}
+	u("SetTimer", p.hwnd, 1, 1000/play.FPS, 0)
+	current.render()
+}
+func (s *show) render() {
+	t := time.Since(s.start).Seconds()
+	if t >= s.scene.Duration() {
+		stopShow()
+		return
+	}
+	s.actors[0].paint(s.scene.Frame(t), s.pos, s.size, false)
+}
+func stopShow() {
+	if current == nil {
+		return
+	}
+	actors := current.actors
+	current = nil
+	u("SetTimer", actors[0].hwnd, 1, 140, 0)
+	for _, p := range actors {
+		p.draw(p.last, false)
+		if p.shown {
+			u("ShowWindow", p.hwnd, 4)
+		}
+	}
 }
 
 var actions = [][]int{{3, 4, 3, 4, 3}, {1, 2, 5, 5, 5, 5, 5, 5, 5, 2}, {8, 8, 8, 8, 8, 8, 8, 8, 8, 8}, {6, 6, 6, 6, 6, 7}, {}, {21, 21, 21, 22, 22, 21, 22, 23, 23, 23, 23, 23, 23}, {15, 16, 17, 17, 16, 15}, {18, 19, 19, 19, 20, 20, 19, 20, 20}}
@@ -139,6 +243,8 @@ func (p *pet) tick() {
 		return
 	}
 	if p.step > 0 {
+		area := monitor(p.hwnd).Work
+		width := p.w
 		dx := width / 10
 		if p.pos.x+width+dx >= area.r {
 			p.dir = -1
@@ -172,7 +278,7 @@ func (p *pet) tick() {
 		p.play(int(call(syscall.NewLazyDLL("kernel32.dll"), "GetTickCount64") % 3))
 	}
 }
-func export(orca bool) error {
+func export(orca bool, pair []*pet) error {
 	home, e := os.UserHomeDir()
 	if e != nil {
 		return e
@@ -184,6 +290,16 @@ func export(orca bool) error {
 	root = filepath.Join(root, "pets")
 	if orca {
 		root = filepath.Join(home, "Downloads", "PanePals-Orca")
+	}
+	if len(pair) == 2 {
+		if pair[0].idx > pair[1].idx {
+			pair[0], pair[1] = pair[1], pair[0]
+		}
+		path, err := play.Export(play.Cast{frames[pair[0].idx], frames[pair[1].idx]}, root, orca)
+		if err == nil && orca {
+			return exec.Command(filepath.Join(os.Getenv("WINDIR"), "explorer.exe"), path).Start()
+		}
+		return err
 	}
 	count := 0
 	for _, id := range names {
@@ -282,6 +398,28 @@ func (p *pet) menu() {
 		}
 		u("AppendMenuW", m, flags, id, str(s))
 	}
+	actors := p.participants()
+	labels := []string{"荡秋千", "滑滑梯", "跳蹦床"}
+	if len(actors) == 2 {
+		labels = []string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床"}
+	}
+	for i, v := range labels {
+		add(uintptr(20+i), v, false)
+	}
+	sub := u("CreatePopupMenu")
+	for i, v := range play.Heights {
+		label := fmt.Sprintf("%d px", v)
+		if i == 0 {
+			label = "自动（按屏幕分辨率）"
+		}
+		var flag uintptr
+		if preset == v {
+			flag = 8
+		}
+		u("AppendMenuW", sub, flag, uintptr(i+40), str(label))
+	}
+	u("AppendMenuW", m, 16, sub, str(fmt.Sprintf("大小 · %d px", p.h)))
+	u("AppendMenuW", m, 2048, 0, 0)
 	for i, s := range []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"} {
 		add(uintptr(i+1), s, false)
 	}
@@ -296,14 +434,32 @@ func (p *pet) menu() {
 	add(11, "回到右下角", false)
 	on, _ := login(false)
 	add(12, "登录时启动", on)
-	add(13, "安装到 ChatGPT / Codex", false)
+	if len(actors) == 2 {
+		add(23, "安装双人组合到 Codex", false)
+		add(24, "导出双人组合给 Orca", false)
+	}
+	add(13, "安装单人形象到 ChatGPT / Codex", false)
 	add(14, "打开 Orca 导入目录", false)
 	add(15, "退出PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	p.handleMenu(cmd, actors)
+}
+
+func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 	switch cmd {
 	case 0:
 		return
+	case 20, 21, 22:
+		startShow(actors, int(cmd)-20)
+	case 23, 24:
+		if err := export(cmd == 24, actors); err != nil {
+			notice(err.Error())
+		} else if cmd == 23 {
+			notice("已安装「双人搭档」，请在 Codex 的伙伴设置中选择。")
+		} else {
+			notice("请在 Orca 中导入此文件夹的 pet.json。")
+		}
 	case 16:
 		exec.Command(filepath.Join(os.Getenv("WINDIR"), "explorer.exe"), packsRoot).Start()
 	case 17:
@@ -313,8 +469,15 @@ func (p *pet) menu() {
 			os.Remove(disabled())
 		}
 	default:
-		if cmd < 100 {
+		if cmd >= 40 && cmd < 40+uintptr(len(play.Heights)) {
+			resizeAll(play.Heights[cmd-40])
+			return
+		}
+		if cmd <= 8 {
 			p.play(int(cmd) - 1)
+			return
+		}
+		if cmd < 100 || cmd-100 >= uintptr(len(pets)) {
 			return
 		}
 		o := pets[cmd-100]
@@ -335,7 +498,7 @@ func (p *pet) menu() {
 			notice(e.Error())
 		}
 	case 13, 14:
-		if e := export(cmd == 14); e != nil {
+		if e := export(cmd == 14, nil); e != nil {
 			notice(e.Error())
 		} else if cmd == 14 {
 			notice("在 Orca 桌宠菜单中选择导入，选中 .codex-pet 文件夹内的 pet.json。")
@@ -359,11 +522,24 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		switch message {
 		case 0x113:
+			if current != nil {
+				if current.actors[0] == p {
+					current.render()
+					return 0
+				}
+				if len(current.actors) == 2 && current.actors[1] == p {
+					return 0
+				}
+			}
 			if p != active {
 				p.tick()
 			}
 			return 0
 		case 0x201:
+			if current != nil {
+				stopShow()
+				return 0
+			}
 			active = p
 			base = p.pos
 			moved = false
@@ -387,7 +563,13 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			if active == p {
 				active = nil
 				u("ReleaseCapture")
-				if !moved {
+				if moved {
+					m := monitor(hwnd)
+					p.size(m)
+					p.pos.x = max(m.Work.l, min(p.pos.x, m.Work.r-p.w))
+					p.pos.y = max(m.Work.t, min(p.pos.y, m.Work.b-p.h))
+					p.draw(p.last, false)
+				} else {
 					if p.nap {
 						p.play(0)
 					} else {
@@ -400,12 +582,14 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			active = nil
 			return 0
 		case 0x205:
+			stopShow()
 			p.menu()
 			return 0
 		case 0x10:
 			u("PostQuitMessage", 0)
 			return 0
 		case 0x7e:
+			stopShow()
 			u("SystemParametersInfoW", 48, 0, ptr(&area), 0)
 			p.moveHome()
 			p.draw(0, false)
@@ -426,6 +610,42 @@ func main() {
 		fmt.Println("Release verified and tamper check passed")
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--install-pair" {
+		loadPacks()
+		if len(frames) != 2 {
+			os.Exit(2)
+		}
+		a := []*pet{{idx: 0}, {idx: 1}}
+		if export(false, a) != nil {
+			os.Exit(3)
+		}
+		home, e := os.UserHomeDir()
+		if e != nil {
+			os.Exit(4)
+		}
+		if _, e = play.Export(play.Cast(frames), filepath.Join(home, "Downloads", "PanePals-Orca"), true); e != nil {
+			os.Exit(5)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--verify-scenes" {
+		loadPacks()
+		cast := play.Cast(frames[:min(len(frames), 2)])
+		for i := 0; i < 3; i++ {
+			st := play.New(i, cast)
+			for _, t := range []float64{0, 1.07, 2.5, st.Duration() - .1} {
+				if st.Frame(t).Bounds().Dx() != play.W {
+					os.Exit(1)
+				}
+			}
+		}
+		if len(cast) == 2 {
+			if cast.Sheet().Bounds().Dy() != 1872 {
+				os.Exit(2)
+			}
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--verify" {
 		loadPacks()
 		fmt.Println(len(frames), "packs", version)
@@ -438,7 +658,9 @@ func main() {
 		}
 	}
 	kernel := syscall.NewLazyDLL("kernel32.dll")
-	u("SetProcessDPIAware")
+	if user.NewProc("SetProcessDpiAwarenessContext").Find() != nil || u("SetProcessDpiAwarenessContext", ^uintptr(3)) == 0 {
+		u("SetProcessDPIAware")
+	}
 	if u("FindWindowW", str("PanePals1"), 0) != 0 {
 		notice("桌宠已经在运行了。右键点击任意一个桌宠可以打开菜单。")
 		return
@@ -450,12 +672,15 @@ func main() {
 		return
 	}
 	loadPacks()
+	if data, err := os.ReadFile(scaleFile()); err == nil {
+		preset, _ = strconv.Atoi(string(data))
+	}
 	pets = make([]*pet, len(frames))
 	go updateLoop()
 	for i := range pets {
 		p := &pet{idx: i, shown: true}
 		p.moveHome()
-		p.hwnd = u("CreateWindowExW", 0x80088, c.name, str(titles[i]), 0x80000000, uintptr(p.pos.x), uintptr(p.pos.y), uintptr(width), uintptr(height), 0, 0, c.inst, 0)
+		p.hwnd = u("CreateWindowExW", 0x80088, c.name, str(titles[i]), 0x80000000, uintptr(p.pos.x), uintptr(p.pos.y), uintptr(p.w), uintptr(p.h), 0, 0, c.inst, 0)
 		if p.hwnd == 0 {
 			notice("无法创建桌宠窗口")
 			return

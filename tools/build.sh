@@ -3,6 +3,8 @@ set -euo pipefail
 version=$(cat VERSION)
 mkdir -p dist
 python3 tools/sprout.py
+export GO111MODULE=on
+go test ./play ./studio
 bash tools/mac.sh
 export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 go vet desktop_windows.go
