@@ -58,7 +58,7 @@ struct Pack {
     if pack.companion { names.append("spritesheet.webp") }
     if includeFrames {
       names += (0..<24).map { "\($0).png" }
-      names += ["slide.png", "play.png", "scoot.png", "taiji.png", "baji.png"].filter {
+      names += ["slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png"].filter {
         file(dir, $0, limit: 12 << 20) != nil
       }
     }

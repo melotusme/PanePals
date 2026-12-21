@@ -33,6 +33,32 @@ func TestOptionalSheets(t *testing.T) {
 	save("slide.png", image.NewRGBA(image.Rect(0, 0, 512, 385)))
 	save("play.png", im)
 	save("baji.png", im)
+	save("taiji-a.png", im)
+	var partial Frames
+	partial.loadExtras(root, Taiji)
+	if base, _ := partial.form(false); base != CloudHands {
+		t.Fatal("accepted incomplete pair")
+	}
+	save("taiji-b.png", im)
+	var complete Frames
+	complete.loadExtras(root, Taiji)
+	base, moves := complete.form(false)
+	if base != FormA || complete[HorseStance] != nil {
+		t.Fatal("wrong sheets")
+	}
+	var seen [24]bool
+	for i := 0; i < 324; i++ {
+		cell, _ := practice(float64(i)/FPS, false, moves)
+		if complete[base+cell] == nil {
+			t.Fatal("missing frame", cell)
+		}
+		seen[cell] = true
+	}
+	for i, ok := range seen {
+		if !ok {
+			t.Fatal("unused drawing", i)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(root, "scoot.png"), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +122,12 @@ func TestFormsAndMixedPacks(t *testing.T) {
 		if hard {
 			k = Baji
 		}
+		_, moves := c[1].form(hard)
 		s := New(k, c)
 		for t0 := 0.; t0 < s.Duration(); t0 += 1. / FPS {
-			id, _, _, pulse, _, _ := practice(t0, hard)
-			if !hard && pulse != 0 {
-				t.Fatal("force applied to slow form")
+			id, lean := practice(t0, hard, moves)
+			if math.Abs(lean) > .02 {
+				t.Fatal("excessive lean", lean)
 			}
 			seen[id] = true
 		}
@@ -128,5 +155,42 @@ func TestFormsAndMixedPacks(t *testing.T) {
 				t.Fatal("lost contact", i, u)
 			}
 		}
+	}
+}
+
+func TestFormGroundContact(t *testing.T) {
+	cell := image.NewRGBA(image.Rect(0, 0, 384, 416))
+	// A raised heel and a planted toe at opposite ends of a wide stance.
+	feet := []image.Point{{48, 386}, {336, 384}}
+	for _, pt := range feet {
+		cell.SetRGBA(pt.X, pt.Y, color.RGBA{A: 255})
+	}
+	for _, d := range []float64{-1, 1} {
+		for _, moves := range [][]movement{taiChi, bajiQuan, longForm} {
+			hard := &moves[0] == &bajiQuan[0]
+			for frame := 0; frame < 11*FPS; frame++ {
+				_, a := practice(float64(frame)/FPS, hard, moves)
+				p := grounded(cell, 210, 507, 414, d, a)
+				bottom := 0.
+				for _, pt := range feet {
+					q := p.local(float64(pt.X-192), float64(pt.Y+1-398))
+					bottom = max(bottom, q.y)
+				}
+				if math.Abs(bottom-507) > 1e-6 {
+					t.Fatal(frame, d, bottom)
+				}
+			}
+		}
+	}
+}
+
+func TestBoundedMotion(t *testing.T) {
+	p := pose{height: 416, dir: 1, bend: .75, kick: 65, plant: 1, nod: -.15, reach: point{30, 40}, scoop: point{0, -29}}
+	b := p.bounded()
+	if b.bend > .24 || b.kick > 14 || b.plant > .32 || b.nod < -.055 || b.scoop.y < -7 || b.reach != (point{6, 8}) {
+		t.Fatal(b)
+	}
+	if p.wrist(50, -180) != b.local(56, -172) {
+		t.Fatal("prop detached from bounded wrist")
 	}
 }

@@ -9,63 +9,87 @@ import (
 // The beats are absolute, so slow machines can drop a frame without
 // accumulating timing errors between the two partners.
 type movement struct {
-	at          float64
-	cell        int
-	shift, sink float64 // lateral weight transfer and knee flexion
+	at   float64
+	cell int
+	lean float64 // radians around the soles, positive toward the partner
 }
 
+// The drawings already contain the changes in stance, reach and depth.
+// Ease into each guard, then let the body settle before changing cells.
 var taiChi = []movement{
-	{0, 0, 0, 0}, {.57, 1, 0, .04}, {1.29, 2, -7, .36}, {1.98, 3, -19, .22},
-	{2.74, 4, 7, .25}, {3.42, 5, 25, .37}, {4.06, 6, -10, .16}, {4.72, 7, 19, .32},
-	{5.39, 6, -18, .11}, {6.10, 7, 16, .28}, {6.86, 8, -9, .04}, {7.77, 9, 22, .4},
-	{8.63, 10, 0, .29}, {9.59, 11, 0, .01}, {10.8, 11, 0, 0},
+	{0, 0, 0}, {.55, 1, -.006}, {1.17, 2, .005}, {1.69, 3, -.012},
+	{2.37, 4, .004}, {2.91, 5, .016}, {3.77, 6, -.013}, {4.36, 7, .011},
+	{5.05, 6, -.013}, {5.69, 7, .011}, {6.43, 8, -.009}, {7.46, 9, .015},
+	{8.47, 10, -.006}, {9.37, 11, 0}, {10.8, 11, 0},
 }
 var bajiQuan = []movement{
-	{0, 0, 0, 0}, {.56, 1, 0, .12}, {.99, 2, -14, .19}, {1.28, 3, 21, 0},
-	{1.71, 2, -8, .14}, {2.04, 4, -11, 0}, {2.52, 5, 0, .36}, {2.84, 6, 9, .12},
-	{3.23, 7, 22, .16}, {3.85, 8, -15, .1}, {4.36, 9, 26, .19},
-	{5.02, 10, 0, .25}, {5.65, 11, 0, 0}, {6.4, 11, 0, 0},
+	{0, 0, 0}, {.56, 1, 0}, {.99, 2, -.016}, {1.28, 3, .018},
+	{1.71, 2, -.009}, {2.04, 4, -.012}, {2.52, 5, 0}, {2.84, 6, .009},
+	{3.23, 7, .016}, {3.85, 8, -.015}, {4.36, 9, .017},
+	{5.02, 10, 0}, {5.65, 11, 0}, {6.4, 11, 0},
 }
 
-func practice(t float64, hard bool) (cell int, weight, sink, force float64, wrist point, step float64) {
-	moves := taiChi
+// Cells 0..11 are sheet A and 12..23 sheet B. Revisit the intervening
+// guards as the palms reverse direction, then bring the feet together.
+var longForm = []movement{
+	{0, 12, 0}, {.46, 0, -.004}, {.72, 13, -.007}, {.96, 1, -.005},
+	{1.33, 14, .005}, {1.63, 2, 0}, {1.85, 15, -.012},
+	{2.20, 3, -.004}, {2.48, 16, .005}, {2.82, 4, .01}, {3.04, 17, .016},
+	{3.48, 4, .01}, {3.68, 5, .003}, {3.89, 6, -.012}, {4.20, 7, .005},
+	{4.53, 3, .011}, {4.80, 5, .002}, {5.07, 6, -.013}, {5.39, 7, .011},
+	{5.74, 6, 0}, {6.00, 18, -.007}, {6.29, 8, -.011}, {6.63, 19, -.009},
+	{7.05, 18, -.006}, {7.27, 20, .002}, {7.49, 9, .008}, {7.78, 21, .016},
+	{8.22, 9, .006}, {8.44, 20, 0}, {8.68, 22, -.006}, {9.02, 10, 0},
+	{9.32, 23, 0}, {9.62, 11, 0}, {9.96, 12, 0}, {10.8, 12, 0},
+}
+
+func (f *Frames) form(hard bool) (int, []movement) {
 	if hard {
-		moves = bajiQuan
+		return HorseStance, bajiQuan
 	}
+	if f[FormA] != nil && f[FormB] != nil {
+		return FormA, longForm
+	}
+	return CloudHands, taiChi
+}
+
+func practice(t float64, hard bool, moves []movement) (int, float64) {
 	k := 0
 	for k < len(moves)-2 && moves[k+1].at <= t {
 		k++
 	}
 	a, b := moves[k], moves[k+1]
-	// Movement begins with the waist before the upper body changes guard.
-	v := ease((t - a.at) / (b.at - a.at))
+	start := a.at
 	if hard {
-		for _, m := range moves {
-			switch m.cell {
-			case 3, 5, 6, 7, 9:
-				force += beat(t, m.at-.13, m.at+.037, m.at+.27)
+		start = max(start, b.at-.16)
+	}
+	return a.cell, mix(a.lean, b.lean, ease((t-start)/(b.at-start)))
+}
+
+// Rotate the entire illustration about the support foot. Find the lowest
+// painted row after rotation so even wide lunges stay on the floor.
+func grounded(src image.Image, x, y, size, d, angle float64) pose {
+	p := pinned(x, y, size, d, angle, 181, 350)
+	im, ok := src.(*image.RGBA)
+	if !ok || im.Rect != image.Rect(0, 0, 384, 416) {
+		return p
+	}
+	sn, cs := math.Sincos(angle)
+	bottom := -416.
+	for j := 397; j >= 36; j-- {
+		if float64(j+1-398)*cs+181*math.Abs(sn) < bottom {
+			break
+		}
+		for i := 11; i < 373; i++ {
+			if im.Pix[j*im.Stride+4*i+3] > 135 {
+				bottom = max(bottom, float64(j+1-398)*cs+float64(i-192)*sn)
 			}
 		}
 	}
-	// Aim the palm at the next guard, follow a curved path between
-	// contacts and retract after extension. Limit reach to one forearm.
-	if !hard {
-		palm := [...]point{{239, 245}, {265, 168}, {247, 224}, {256, 169}, {292, 118}, {304, 128}, {269, 92}, {290, 111}, {254, 74}, {297, 123}, {204, 158}, {249, 242}}
-		width := [...]float64{20, 50, 65, 66, 95, 100, 65, 74, 84, 106, 56, 22}
-		guide := func(from, to int, u float64) {
-			size := math.Hypot(palm[to].x-palm[from].x, palm[to].y-palm[from].y)
-			r := min(.48, 27/max(1., size)) * u
-			wrist.x += (palm[to].x - palm[from].x) * r
-			wrist.y += (palm[to].y - palm[from].y) * r
-			step += max(-18., min(18., (width[to]-width[from])*.48)) * u
-		}
-		if k > 0 {
-			guide(a.cell, moves[k-1].cell, 1-ease((t-a.at)/.29))
-		}
-		guide(a.cell, b.cell, ease((t-b.at+.34)/.34))
-		wrist.y -= 8 * math.Sin(pi*v)
+	if bottom > -416 {
+		p.foot.y = y - bottom*size/416
 	}
-	return a.cell, mix(a.shift, b.shift, v), mix(a.sink, b.sink, v), force, wrist, step
+	return p
 }
 
 // A curved ribbon of falling leaves traces alternating high and low clouds.
@@ -144,27 +168,12 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 			delay = .15
 		}
 		u := max(0., t-delay*float64(i)*beat(t, 0, .87, s.Duration()))
-		cell, shift, bend, pulse, wrist, step := practice(u, hard)
-		n := CloudHands + cell
-		if hard {
-			n = HorseStance + cell
-		}
-		breath := math.Sin(u * 2.92)
-		p := pinned(x, y, size, d, 0, 181, 350)
-		if f[n] != nil {
-			sole := edge(f[n], 25, 315, 341, 361, false, point{181, 350})
-			p = pinned(x, y, size, d, 0, 181, sole.y)
-		}
-		p.weight = shift
-		p.bend = bend + .036*(1+breath)
-		p.nod = -.016*breath - .032*pulse
+		base, moves := f.form(hard)
+		cell, lean := practice(u, hard, moves)
+		n := base + cell
+		p := grounded(f[n], x, y, size, d, lean)
 		if !hard {
-			p.reach = wrist.add(point{6 * math.Sin(4.1*u), 6 * math.Cos(4.1*u)})
-			p.step = step
 			breeze(c, x, y, d, u, size, false)
-		} else {
-			p.reach.x = 14 * pulse
-			p.weight += 9 * pulse
 		}
 		if f[n] == nil {
 			// Older packs have no dedicated forms. Use a short standing exercise.
@@ -174,7 +183,6 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 			}
 			p.foot = point{x, y}
 			p.height = size * .81
-			p.plant = 1
 		}
 		contact(c, point{x, y}, size*.37, 18, 0, .34)
 		p.paint(im, f[n])

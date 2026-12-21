@@ -19,16 +19,18 @@ const (
 	PushOff     = 48
 	CloudHands  = 60
 	HorseStance = 72
+	FormA       = 84
+	FormB       = 96
 )
 
-type Frames [84]image.Image
+type Frames [FormB + 12]image.Image
 type Cast []Frames
 
 // A short-lived renderer needs only the sheets for its own scene.
 func usesSheet(kind, base int) bool {
 	switch kind {
 	case Taiji:
-		return base == CloudHands
+		return base == CloudHands || base == FormA || base == FormB
 	case Baji:
 		return base == HorseStance
 	case Scoot:
@@ -45,7 +47,7 @@ func usesSheet(kind, base int) bool {
 }
 func (f *Frames) LoadExtras(dir string) { f.loadExtras(dir, -1) }
 func (f *Frames) loadExtras(dir string, kind int) {
-	for i, name := range []string{"slide.png", "play.png", "scoot.png", "taiji.png", "baji.png"} {
+	for i, name := range []string{"slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png"} {
 		if kind >= 0 && !usesSheet(kind, Climb+i*12) {
 			continue
 		}

@@ -129,6 +129,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			p.dir = -d
 			p.tilt = .07 * math.Sin(5*t+float64(i))
 		}
+		p = p.bounded()
 		hand := p.local(66+p.scoop.x, -64+p.scoop.y)
 		if f[Scoop] != nil {
 			n = Scoop + 1
@@ -144,6 +145,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			p = pinned(center-214*d, 469, 355, d, lean*.47, 174, 339)
 			p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
 			p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
+			p = p.bounded()
 			hand = p.mark(225+p.scoop.x, 269+p.scoop.y)
 			if n == Scoop {
 				hand = p.mark(209, 315)

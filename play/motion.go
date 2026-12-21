@@ -26,17 +26,40 @@ func beat(t, start, peak, end float64) float64 {
 type pose struct {
 	foot                                point
 	height, dir, tilt, nod, bend, plant float64
-	kick, weight, step                  float64
+	kick                                float64
 	reach, scoop                        point
 }
 
+// Bound offsets in source pixels before both prop placement and rasterization.
+// Larger requests used to fold the sampling grid over itself at the wrist.
+func (p pose) bounded() pose {
+	p.bend = min(.24, max(0., p.bend))
+	p.kick = min(14., max(0., p.kick))
+	p.plant = min(.32, max(0., p.plant))
+	p.nod = min(.055, max(-.055, p.nod))
+	p.reach = p.reach.limit(10)
+	p.scoop = p.scoop.limit(7)
+	return p
+}
+func (v point) limit(radius float64) point {
+	if n := math.Hypot(v.x, v.y); n > radius {
+		return point{v.x * radius / n, v.y * radius / n}
+	}
+	return v
+}
+
 func (p pose) local(x, y float64) point {
+	p = p.bounded()
 	scale := p.height / 416
 	return p.foot.add(point{x * scale * p.dir, (y + 48*p.bend) * scale}.turn(p.tilt * p.dir))
 }
-func (p pose) wrist(x, y float64) point { return p.local(x+p.reach.x, y+p.reach.y) }
+func (p pose) wrist(x, y float64) point {
+	p = p.bounded()
+	return p.local(x+p.reach.x, y+p.reach.y)
+}
 
 func (p pose) paint(dst *image.RGBA, src image.Image) {
+	p = p.bounded()
 	// Inverse skinning in pose space. Sample premultiplied colour once, even
 	// where the neck, sleeve and knee weights overlap.
 	im, ok := src.(*image.RGBA)
@@ -62,13 +85,6 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 			// supporting foot, waist and both grips stay on the scooter.
 			if p.kick > 0 && y > -149 && x < 4 {
 				y -= p.kick * ease((-x+4)/63) * ease((y+149)/145)
-			}
-			// Shift the hips and torso over stationary feet.
-			if p.step != 0 && y > -134 {
-				x -= p.step * ease((y+134)/104) * max(-1., min(1., x/57))
-			}
-			if p.weight != 0 {
-				x -= p.weight * ease((-y-22)/140)
 			}
 			if p.bend != 0 {
 				// Fold the lower leg out as the hips drop, with zero displacement at the sole.
