@@ -14,9 +14,10 @@ import (
 // shoe stays still even when the hips drop or the shoulders rotate.
 type stancePose struct {
 	hip                   point
-	front, back           point // ankle centres
+	front, back           point // shoe centres
 	frontAngle, backAngle float64
-	hand, free            point // palm centres
+	hand, free            point // near and far palm centres
+	nearElbow, farElbow   point
 	gaze, lean, bat       float64
 	open                  float64
 }
@@ -28,8 +29,8 @@ func (a stancePose) world(p point, x, d float64) point { return point{x + d*p.x,
 // Each performer brings its own clothes. The source coordinates follow
 // the side-facing 384x416 walking cells. Never choose a costume by slot.
 type wardrobe struct {
-	head, shirt, shoe   *image.RGBA
-	sleeve, thigh, shin *image.RGBA
+	head, shirt, shoe, fist *image.RGBA
+	sleeve, thigh, shin     *image.RGBA
 }
 
 func cell(src image.Image) *image.RGBA {
@@ -70,7 +71,12 @@ func wardrobeFor(f Frames) wardrobe {
 	shirt := panel.Image().(*image.RGBA)
 	shoe := image.NewRGBA(image.Rect(0, 0, 79, 46))
 	draw.Draw(shoe, shoe.Rect, boot, image.Pt(186, 348), draw.Src)
-	return wardrobe{head: head, shirt: shirt, shoe: shoe,
+	// A relaxed, curled hand follows the cuff, including its original shading.
+	fist := gg.NewContext(42, 42)
+	fist.DrawCircle(21, 21, 19)
+	fist.Clip()
+	fist.DrawImage(src, -97, -231)
+	return wardrobe{head: head, shirt: shirt, shoe: shoe, fist: fist.Image().(*image.RGBA),
 		sleeve: clothStrip(src, point{173, 201}, point{126, 236}, 16),
 		thigh:  clothStrip(src, point{170, 290}, point{214, 306}, 17),
 		shin:   clothStrip(src, point{213, 307}, point{254, 347}, 17)}
@@ -131,20 +137,14 @@ func segment(c *gg.Context, a, b point, col string, w float64) {
 func (q point) sub(v point) point { return point{q.x - v.x, q.y - v.y} }
 func (q point) length() float64   { return math.Hypot(q.x, q.y) }
 
-// Two equal-length links, choosing a knee/elbow on the desired side.
-func hinge(a, b point, length, side float64) point {
-	v := b.sub(a)
-	l := max(1., v.length())
-	h := math.Sqrt(max(0, length*length-l*l/4)) * side / l
-	return a.to(b, .5).add(point{v.y * h, -v.x * h})
-}
-func leg(c *gg.Context, hip, foot point, angle float64, k wardrobe, near bool) {
-	knee := hinge(hip, foot, 48, .71)
+func leg(c *gg.Context, p legPose, k wardrobe, near bool) {
+	hip, knee, ankle := p.hip, p.knee, p.ankle
+	foot, angle := p.foot, p.angle
 	shade := 1.
 	if !near {
 		shade = .86
 	}
-	ankle := foot.add(point{0, -12}.turn(angle))
+
 	segment(c, hip, knee, seam, 51)
 	segment(c, knee, ankle, seam, 44)
 	cloth(c, k.shin, knee, ankle, 40, 0, 1, shade)
@@ -164,8 +164,7 @@ func shirt(c *gg.Context, a stancePose, k wardrobe) {
 	c.Scale(.88, .90)
 	c.DrawImage(k.shirt, -49, -110)
 }
-func sleeve(c *gg.Context, start, end point, k wardrobe, near bool) {
-	elbow := hinge(start, end, 49, -.85*math.Tanh((end.x-start.x)/30))
+func sleeve(c *gg.Context, start, elbow, end point, k wardrobe, near bool) {
 	wrist := end.to(elbow, min(.55, 13/max(1., end.sub(elbow).length())))
 	shade := 1.
 	if !near {
@@ -175,6 +174,13 @@ func sleeve(c *gg.Context, start, end point, k wardrobe, near bool) {
 	segment(c, elbow, wrist, seam, 36)
 	cloth(c, k.sleeve, start, elbow, 36, 0, .51, shade)
 	cloth(c, k.sleeve, elbow, wrist, 32, .5, 1, shade)
+}
+func relaxedHand(c *gg.Context, k wardrobe, hand, elbow point) {
+	c.Push()
+	defer c.Pop()
+	c.Translate(hand.x, hand.y)
+	c.Rotate(math.Atan2(hand.y-elbow.y, hand.x-elbow.x) - 2.18)
+	c.DrawImage(k.fist, -21, -21)
 }
 func palm(c *gg.Context, p point, angle, spread float64, handle bool) {
 	c.Push()
@@ -209,8 +215,7 @@ func palm(c *gg.Context, p point, angle, spread float64, handle bool) {
 func (a stancePose) draw(c *gg.Context, k wardrobe, kind int) {
 	c.SetLineCapRound()
 	shoulder := a.hip.add(point{0, -69}.turn(a.lean))
-	lead := shoulder.add(point{-17, -1})
-	other := shoulder.add(point{18, 1})
+	lead, other := a.shoulders()
 	grip := kind == Badminton
 	if k.shirt == nil {
 		// Keep the whole silhouette and use the same contact points.
@@ -231,34 +236,34 @@ func (a stancePose) draw(c *gg.Context, k wardrobe, kind int) {
 		c.DrawImage(k.head, -192, -331)
 		c.Pop()
 		if grip {
-			racket(c, a.hand, a.racketHead())
-			palm(c, a.hand, a.bat, 0, true)
+			racket(c, a.free, a.racketHead())
+			palm(c, a.free, a.bat, 0, true)
 		}
 		return
 	}
+	sleeve(c, other, a.farElbow, a.free, k, false)
 	if grip {
-		sleeve(c, other, a.hand, k, false)
-		racket(c, a.hand, a.racketHead())
-		palm(c, a.hand, a.bat, 0, true)
+		racket(c, a.free, a.racketHead())
+		palm(c, a.free, a.bat, 0, true)
+	} else if kind != Bag {
+		relaxedHand(c, k, a.free, a.farElbow)
 	} else {
-		sleeve(c, other, a.free, k, false)
-		palm(c, a.free, math.Atan2(a.free.y-other.y, a.free.x-other.x), .35, false)
+		palm(c, a.free, math.Atan2(a.free.y-a.farElbow.y, a.free.x-a.farElbow.x), .35, false)
 	}
-	leg(c, a.hip.add(point{-15, 0}), a.back, a.backAngle, k, false)
-	leg(c, a.hip.add(point{14, 0}), a.front, a.frontAngle, k, true)
+	leg(c, a.lowerBody(false), k, false)
+	leg(c, a.lowerBody(true), k, true)
 	shirt(c, a, k)
 	neck := a.hip.add(point{1, -94}.turn(a.lean))
 	c.Push()
 	c.Translate(neck.x, neck.y)
-
 	c.Rotate(a.gaze)
 	c.Scale(.88, .88)
 	c.DrawImageAnchored(k.head, 0, 11, .51, 1)
 	c.Pop()
-	end := a.hand
-	if grip {
-		end = a.free
+	sleeve(c, lead, a.nearElbow, a.hand, k, true)
+	if kind != Bag {
+		relaxedHand(c, k, a.hand, a.nearElbow)
+		return
 	}
-	sleeve(c, lead, end, k, true)
-	palm(c, end, math.Atan2(end.y-lead.y, end.x-lead.x), a.open, false)
+	palm(c, a.hand, math.Atan2(a.hand.y-a.nearElbow.y, a.hand.x-a.nearElbow.x), a.open, false)
 }

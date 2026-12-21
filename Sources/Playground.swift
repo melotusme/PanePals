@@ -8,6 +8,8 @@ final class Playground: NSImageView {
   private var renderer: Process?
   private var actors = [Pet]()
   var playing: Bool { renderer != nil }
+  var currentActors: [Pet] { actors }
+  private(set) var currentKind: Int?
   private var dock: DockTarget?
   private var leaving = false
   private var automated = false
@@ -171,10 +173,16 @@ final class Playground: NSImageView {
     }
     leave()
   }
-  override func rightMouseDown(with event: NSEvent) { stop() }
+  override func rightMouseDown(with event: NSEvent) {
+    let menu = NSMenu()
+    menu.addItem(controller.reviewItem())
+    menu.addItem(Item("结束游乐场") { self.stop() })
+    NSMenu.popUpContextMenu(menu, with: event, for: self)
+  }
   func stop() {
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
+    currentKind = nil
     startDrag = nil
     dock = nil
     leaving = false
@@ -240,6 +248,25 @@ final class Playground: NSImageView {
       }
     }
     do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
+  }
+  static func readFrame(from source: FileHandle, width: Int) -> (Data, CGImage)? {
+    let length = width * 576 * 4
+    var bytes = Data()
+    while bytes.count < length {
+      guard let chunk = try? source.read(upToCount: length - bytes.count), !chunk.isEmpty else {
+        break
+      }
+      bytes.append(chunk)
+    }
+    guard bytes.count == length, let provider = CGDataProvider(data: bytes as CFData),
+      let cg = CGImage(
+        width: width, height: 576, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    else { return nil }
+    return (bytes, cg)
   }
   func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
     startDrag = nil
@@ -307,6 +334,7 @@ final class Playground: NSImageView {
       automated || first.panel.ignoresMouseEvents
     actors = team
     renderer = p
+    currentKind = kind
     // Wait for the first complete frame before hiding the original pet windows.
     DispatchQueue.global(qos: .userInitiated).async {
       let source = pipe.fileHandleForReading
@@ -328,22 +356,7 @@ final class Playground: NSImageView {
               contentsOf: withUnsafeBytes(of: &request) { Data($0) })
           } catch { break }
         }
-        let length = width * 576 * 4
-        var bytes = Data()
-        while bytes.count < length {
-          guard let chunk = try? source.read(upToCount: length - bytes.count), !chunk.isEmpty else {
-            break
-          }
-          bytes.append(chunk)
-        }
-        guard bytes.count == length, let provider = CGDataProvider(data: bytes as CFData),
-          let cg = CGImage(
-            width: width, height: 576, bitsPerComponent: 8, bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else { break }
+        guard let (bytes, cg) = Self.readFrame(from: source, width: width) else { break }
         let now = ProcessInfo.processInfo.systemUptime
         if count == 0 { start = now }
         let delay = start + Double(count) / 30 - now

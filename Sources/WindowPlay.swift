@@ -294,7 +294,7 @@ final class Director {
     schedule()
     let visible = controller.pets.filter { $0.visible }
     guard !visible.isEmpty,
-      visible.allSatisfy({ !$0.nap && !$0.gesture.active && $0.drag == nil && $0.walk == 0 && $0.queue.count <= 2 }),
+      visible.allSatisfy({ !$0.nap && !$0.gesture.active && $0.drag == nil && $0.dailyMotion == nil && $0.queue.count <= 2 }),
       !controller.alerts.showing
     else { return }
     let actors = Array(visible.shuffled().prefix(2))

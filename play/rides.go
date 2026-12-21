@@ -11,43 +11,32 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	// The helper absorbs the return, pushes through the turn and releases.
 	q := 2 * pi * t / 2.4
 	turn := math.Mod(t, 2.4) - 1.2
-	amp := .36 + .065*ease((t-1.2)/.8) + .025*ease((t-3.6)/.8)
+	const amp = .418
 	a := amp * math.Cos(q)
 	x, y := 466+392*math.Sin(a), 68+392*math.Cos(a)
 	if len(s.Cast) > 1 {
-		approach := beat(turn, -.91, -.22, .82)
-		push := beat(turn, -.12, .19, .56)
-		load := beat(turn, -.38, -.04, .26)
-		reach := beat(turn, -.49, .05, .52)
-		p := pose{plant: 1 - push, foot: point{115 + 26*approach, 525}, height: 261, dir: 1, tilt: .04 + .14*push - .07*load, nod: .06 * math.Sin(q-.8), bend: .39*load + .09*approach, reach: point{17 * push, -10 * reach}}
-		hand := p.wrist(73, -168)
-		// Follow the left edge of the plank only during actual contact.
-		contact := ease((turn+.29)/.2) * ease((.38-turn)/.24)
-		p.foot.x += (x - 126 - hand.x) * contact
-		p.reach.y += (y - hand.y - 4) * 416 / p.height * contact
-		p.foot.y -= 7 * math.Pow(math.Sin(q), 2) * (1 - reach)
-		shade(c, p.foot.x, 526, 62)
+		// Absorb the return over both planted feet. The pusher follows
+		// the handhold by leaning at the ankle, never by sliding the feet.
+		f := s.Cast[1]
 		n := 13
-		if math.Abs(turn) > .48 && math.Abs(turn) < .94 {
-			n = 9 + int(12*(math.Abs(turn)-.48))%6
-			p.plant = 0
-		}
-		if s.Cast[1][Climb] != nil && math.Abs(turn) >= .48 {
-			bar(c, teal, 8, x-119, y, x-119, y-20)
-			bar(c, coral, 8, x-132, y-20, x-106, y-20)
-		}
-		if s.Cast[1][Climb] != nil && math.Abs(turn) < .48 {
+		size := 261.
+		hand := point{254, 194}
+		if f[Climb] != nil {
+			size = 277
 			n = Climb + 9
-			p = pinned(128+17*approach, 525, 277, 1, .018+.055*push, 171, 344)
-			p.bend = .33*load + .08*approach
-			p.reach = point{12 * push, -10 * reach}
-			palm := p.wrist(108, -210)
-			p.foot.x += (x - 119 - palm.x) * contact
-			// A short handhold lifts the contact to the helper’s palms.
-			gripY := mix(y-20, palm.y, contact)
-			bar(c, teal, 8, x-119, y, x-119, gripY)
-			bar(c, coral, 8, x-132, gripY, x-106, gripY)
+			if math.Abs(turn) > .44 {
+				n = Climb + 10
+			}
+			hand = edge(f[n], 238, 110, 344, 191, true, point{303, 147})
+			hand.x -= 22
 		}
+		push := beat(turn, -.12, .17, .41)
+		p := pushPose(f[n], hand, size, turn, x-119)
+		contact := beat(turn, -.32, .01, .32)
+		gripY := mix(y-31, p.mark(hand.x, hand.y).y, contact)
+		bar(c, teal, 8, x-119, y, x-119, gripY)
+		bar(c, coral, 8, x-135, gripY, x-103, gripY)
+		shade(c, p.foot.x, 526, 62)
 		p.paint(im, s.Cast[1][n])
 		star(c, x-144, y-33, 15*push, gold)
 	}
@@ -81,18 +70,53 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 
+func pushPose(src image.Image, hand point, size, turn, target float64) pose {
+	const stand = 122.
+	arm := hand.add(point{-181, -346})
+	reach := arm.length() * size / 416
+	tilt := math.Asin(min(1., max(-1., (target-stand)/reach))) - math.Atan2(arm.x, -arm.y)
+	lean := min(.16, max(-.13, tilt))
+	approach := ease((turn+.45)/.24) * ease((.46-turn)/.21)
+	p := grounded(src, stand, 525, size, 1, mix(-.02, lean, approach))
+	p.bend = .19 * beat(turn, -.26, -.055, .21)
+	p.nod = -.4 * p.tilt
+	return p
+}
+
+// Enter the two-foot landing stance before touchdown. The split and
+// tucked poses belong only to the airborne part of the jump.
+func bounceCell(f Frames, open float64) int {
+	if open < .035 {
+		if f[Climb+10] != nil {
+			return Climb + 10
+		}
+		// Earlier packs may have only the crouched celebration pose.
+		if f[Scoop+3] != nil {
+			return Scoop + 3
+		}
+	}
+	if open > .087 {
+		return Scoop + 7
+	}
+	return Scoop + 6
+}
+
 func (s *Stage) bounce(im *image.RGBA, c *gg.Context, t float64) {
 	// Short practice jump, two progressively higher leaps and a soft finish.
 	// Use one gravitational acceleration. Higher flights last longer.
 	peaks := [...]float64{83, 135, 167, 127, 67}
 	phase, cycle := t, 0
 	flight := func(i int) float64 { return math.Sqrt(8 * peaks[i] / 1090) }
-	for cycle < 4 && phase >= flight(cycle)+.33 {
+	for cycle < len(peaks)-1 && phase >= flight(cycle)+.33 {
 		phase -= flight(cycle) + .33
 		cycle++
 	}
 	peak := peaks[cycle]
 	sag := math.Sin(pi * clamp(phase/.33))
+	// The last landing has no next launch to absorb its impact.
+	if sinceLanding := phase - .33 - flight(cycle); sinceLanding >= 0 {
+		sag = .69 * beat(sinceLanding, 0, .09, .26)
+	}
 	air := clamp((phase - .33) / flight(cycle))
 	rise := 4 * air * (1 - air)
 	y := 440 + 23*sag - peak*rise
@@ -126,8 +150,11 @@ func swingSeat(im *image.RGBA, c *gg.Context, f Frames, x, y, topX, topY, size, 
 	if a*d-.17*phase*d > .11 {
 		n++
 	}
-	p := pinned(x, y-6, size, d, .46*a*d-.055*phase*d, 177, 266)
-	p.nod = -.034 * phase * d
+	// In screen space positive angles turn the head toward the right.
+	// As the plank moves right the suspension lies to its left, so the
+	// rider leans back toward the pivot and keeps the fists on the ropes.
+	p := pinned(x, y-6, size, d, -.91*a*d-.025*phase*d, 177, 266)
+	p.nod = .048 * a * d
 	for _, sign := range []float64{-1, 1} {
 		hand := p.mark(192+60*sign, 149)
 		hook := topX + d*66*sign

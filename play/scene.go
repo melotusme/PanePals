@@ -114,10 +114,12 @@ func shade(c *gg.Context, x, y, w float64) {
 }
 func New(kind int, cast Cast) *Stage {
 	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
-	if Sport(kind) {
+	if Sport(kind) || kind == Slide {
 		for _, f := range cast {
 			s.costumes = append(s.costumes, wardrobeFor(f))
 		}
+	}
+	if Sport(kind) {
 		return s
 	}
 	c := gg.NewContextForRGBA(s.back)

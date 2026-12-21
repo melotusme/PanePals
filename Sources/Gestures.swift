@@ -2,21 +2,7 @@ import Cocoa
 
 extension Pet {
   func strideFrame(_ step: Int, _ facing: Int) {
-    let frame = frames[9 + step % 6]
-    guard facing < 0 else {
-      image = frame
-      return
-    }
-    image = NSImage(size: frame.size, flipped: false) { rect in
-      NSGraphicsContext.saveGraphicsState()
-      defer { NSGraphicsContext.restoreGraphicsState() }
-      let transform = NSAffineTransform()
-      transform.translateX(by: rect.width, yBy: 0)
-      transform.scaleX(by: -1, yBy: 1)
-      transform.concat()
-      frame.draw(in: rect)
-      return true
-    }
+    image = DailyMotion.Pose(slot: 9 + step % 6).image(frames, facing: facing)
   }
 }
 
@@ -98,7 +84,7 @@ final class PetGesture {
       actor.gesture.cancel(actor)
       actor.drag = point
       actor.start = actor.panel.frame.origin
-      actor.walk = 0
+      actor.dailyMotion = nil
       actor.moved = false
       actor.greetAfter = ProcessInfo.processInfo.systemUptime + 2
       if !actor.nap { actor.image = actor.frames[1] }

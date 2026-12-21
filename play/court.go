@@ -1,9 +1,10 @@
 package play
 
 import (
-	"github.com/fogleman/gg"
 	"image"
 	"math"
+
+	"github.com/fogleman/gg"
 )
 
 func (s *Stage) offset(i int) float64 {
@@ -43,58 +44,59 @@ func (s *Stage) player(c *gg.Context, i int, a stancePose) {
 	a.draw(c, s.costumes[i], s.Kind)
 	c.Pop()
 }
-func (a stancePose) racketHead() point { return a.hand.add(point{110, 0}.turn(a.bat)) }
+func (a stancePose) racketHead() point { return a.free.add(point{110, 0}.turn(a.bat)) }
 
 // Time is relative to contact. Forehand preparation, a high return and
 // follow-through use one continuous shoulder/elbow/wrist chain.
 func badminton(u float64) stancePose {
-	wind := beat(u, -.56, -.22, 0)
-	hit := beat(u, -.22, 0, .32)
+	wind := beat(u, -.59, -.23, 0)
+	hit := beat(u, -.23, 0, .30)
 	follow := beat(u, 0, .24, .62)
-	rise := beat(u, -.13, .01, .24)
-	a := stancePose{hip: point{-21*wind + 24*hit + 28*follow, -102 + 20*wind - 22*rise + 17*follow},
-		lean: -.15*wind + .08*hit + .16*follow, gaze: -.15 - .16*wind + .14*follow}
-	a.back = point{-41, -19 - 33*rise - 15*follow}
-	a.backAngle = .37*rise + .42*follow
-	a.front = point{46 + 27*hit + 33*follow, -19 - 17*rise}
-	a.hand = point{97 - 34*wind + 24*hit + 14*follow, -186 - 39*wind - 67*hit + 62*follow}
-	a.free = point{46 + 7*wind - 109*hit - 77*follow, -119 - 23*wind + 8*hit - 20*follow}
-	a.bat = -.97 - .65*wind + .28*hit + 1.27*follow
-	a.open = .2
+	rise := beat(u, -.17, .01, .25)
+	a := stancePose{hip: point{-15*wind + 10*hit + 17*follow, -121 + 10*wind - 19*rise + 10*follow},
+		lean: -.12*wind + .08*hit + .13*follow, gaze: -.1 - .12*wind + .16*follow}
+	a.back = point{-25, -19 - 31*rise - 12*follow}
+	a.backAngle = .73*rise + .67*follow + .22*wind
+	a.back.x += 12*rise + 16*follow
+	a.back.y -= 6 * wind
+	a.front = point{42, -19 - 15*rise}
+	a.arms(-14+31*wind-38*hit-22*follow, 58+29*wind-83*hit-53*follow,
+		36+58*wind+57*hit+6*follow, 88+54*wind+23*hit-28*follow)
+	a.bat = -1.08 - .69*wind + .30*hit + 1.30*follow
 	return a
 }
 
-// With the supporting foot planted, open the other knee to the side and
-// lift the instep. The shoe stays almost flat beneath the feathered base.
+// Transfer weight before lifting the knee. The lower leg trails, taps the
+// base on the instep, then folds back underneath before the foot settles.
 func featherKick(u float64) stancePose {
-	load := beat(u, -.63, -.36, -.12)
-	knee := beat(u, -.42, -.08, .41)
-	tap := beat(u, -.15, .06, .38)
-	recover := beat(u, .18, .43, .65)
-	a := stancePose{hip: point{-14 - 13*knee, -109 + 14*load + 9*recover - 5*tap},
-		lean: -.09*knee + .09*load, gaze: .15 + .19*knee - .3*recover}
+	load := beat(u, -.68, -.36, -.10)
+	shift := ease((u+.62)/.46) - ease((u-.20)/.43)
+	lift := beat(u, -.36, .055, .46)
+	tap := beat(u, -.13, .073, .31)
+	balance := beat(u, -.47, .01, .56)
+	recover := beat(u, .18, .43, .68)
+	a := stancePose{hip: point{-5 - 22*shift, -123 + 8*load - 5*lift + 8*recover},
+		lean: .11*load - .065*lift + .07*recover, gaze: .12 + .19*balance - .17*recover}
 	a.back = point{-32, -19}
-	a.front = point{27 + 25*knee + 26*tap, -19 - 49*knee - 41*tap}
-	a.frontAngle = -.27*knee + .16*tap
-	a.free = point{62 - 35*knee, -141 - 38*knee}
-	a.hand = point{-72 - 67*knee, -127 - 56*knee + 18*load}
-	a.open = .82
+	a.front = point{30, -19}
+	a.swingLeg(lift, 114, -9+40*tap, 10-28*tap)
+	a.arms(-18-39*balance+9*load, 40-74*balance+14*load, 22-27*balance, 82+34*balance)
 	return a
 }
 
-// Football uses a trailing heel, a forward swing through the ball and
-// a long follow-through. Unlike the instep tap, the toe points down.
+// The thigh starts forward while the heel is still drawn back. Let the
+// shin catch up through the strike, with the toe pointed into the pass.
 func footballKick(u float64) stancePose {
-	wind := beat(u, -.58, -.23, 0)
-	kick := beat(u, -.23, .092, .52)
-	follow := beat(u, 0, .19, .52)
-	a := stancePose{hip: point{-8 + 29*kick, -102 + 12*wind - 9*kick}, lean: .25*wind - .19*kick, gaze: .31 - .2*follow}
-	a.back = point{-14, -19}
-	a.front = point{36 - 107*wind + 68*kick, -19 - 62*wind - 19*kick - 41*follow}
-	a.frontAngle = .82*wind + .15*kick - .4*follow
-	a.free = point{74 + 33*wind - 33*kick, -124 - 40*wind - 52*kick}
-	a.hand = point{-70 - 36*wind + 138*kick, -124 - 28*wind + 19*kick}
-	a.open = .44
+	wind := beat(u, -.54, -.235, 0)
+	swing := beat(u, -.235, .12, .54)
+	whip := beat(u, -.176, .113, .52)
+	lift := ease((u+.54)/.305) - ease((u-.13)/.41)
+	a := stancePose{hip: point{-5 - 10*wind + 4*swing, -121 - 6*swing},
+		lean: .18*wind - .13*swing, gaze: .26 - .14*whip}
+	a.back = point{-24, -19}
+	a.front = point{36, -19}
+	a.swingLeg(lift, -10+100*swing+45*beat(u, -.54, -.435, -.30)+28*beat(u, .23, .42, .54), -73+132*whip, (50-93*whip)*lift)
+	a.arms(-44+61*wind-10*swing, 3+84*wind-32*swing, 32-56*wind+13*swing, 84-62*wind+14*swing)
 	return a
 }
 func (s *Stage) shot(i int, t float64) (stancePose, point) {
@@ -113,14 +115,19 @@ func (s *Stage) shot(i int, t float64) (stancePose, point) {
 		contact = a.racketHead()
 	case Jianzi:
 		a = featherKick(u)
-		contact = a.front.add(point{18, -13}.turn(a.frontAngle))
+		contact = a.front.add(point{20, -18}.turn(a.frontAngle))
 	case Football:
 		a = footballKick(u)
-		contact = a.front.add(point{69, 3}.turn(a.frontAngle))
+		contact = a.front.add(point{68, -4})
 	}
 	// Shift the weight while tracking the other player’s return.
 	rest := ease((math.Abs(u) - .4) / .24)
-	a.hip.y += rest * 4 * math.Cos(2*pi*t/span)
+	breath := rest * 1.6 * math.Cos(2*pi*t/span)
+	a.hip.y += breath
+	a.nearElbow.y += breath
+	a.farElbow.y += breath
+	a.hand.y += breath
+	a.free.y += breath
 	a.gaze -= rest * .14 * math.Sin(pi*math.Abs(u)/span)
 	return a, a.world(contact, x, d)
 }

@@ -24,6 +24,13 @@ func meadow(c *gg.Context) {
 	}
 }
 
+// Feet stay put through the launch. The runner loads the knees before
+// each hop and travels in a ballistic arc until both feet land again.
+func kiteHop(t, start, end float64) (up, bend float64) {
+	u := clamp((t - start) / (end - start))
+	return 4 * u * (1 - u), .22 * (beat(t, start-.22, start-.07, start) + beat(t, end, end+.075, end+.23))
+}
+
 func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	// A low launch, a dip in the breeze and a climb. Wind reaches the
 	// trailing ribbons progressively later than it reaches the sail.
@@ -38,8 +45,10 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 		// Lift the kite from the second player's outstretched hand. They
 		// take two short runs after it and jump when the line goes taut.
 		run := ease((t-2.25)/1.5) + .72*ease((t-4)/1.1)
-		hop := beat(t, 3.54, 3.85, 4.2) + beat(t, 5.12, 5.54, 6.01)
-		helper = pose{foot: point{563 + 87*run, 510 - 81*hop}, height: 249, dir: 1, tilt: .048 * gust, nod: -.055 * lift}
+		first, load := kiteHop(t, 3.54, 4.2)
+		next, settle := kiteHop(t, 5.12, 6.01)
+		hop := first + next
+		helper = pose{foot: point{499 + 87*run, 510 - 53*first - 90*next}, height: 249, dir: 1, tilt: .048 * gust, nod: -.055 * lift, bend: load + settle}
 		n := 4
 		switch {
 		case t < 2.25:
@@ -59,14 +68,16 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 				n = Scoop + 6
 				helper.height = 279
 			}
-		case t >= 6.01:
+		case t >= 6.01 || helper.bend > 0:
 			n = 3 + int(t*3)%2
+			if s.Cast[1][Scoop] != nil {
+				n = Scoop + 3
+				helper.height = 304
+			}
 		default:
 			n = 9 + int(run*11)%6
 			helper.foot.y -= 9 * math.Pow(math.Sin(pi*run*4), 2)
 		}
-		// Keep the runner clear of the ribbons as the kite dips.
-		helper.foot.x -= 94 * ease((t-1.1)/1.2)
 		partnerFrame = n
 	}
 	tail := sail.add(point{0, 98}.turn(roll))

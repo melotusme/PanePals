@@ -7,28 +7,91 @@ import (
 	"github.com/fogleman/gg"
 )
 
-const tossPeriod = 2.16
-const release = .78
-const catchTime = 1.86
+const (
+	tossPeriod = 2.16
+	release    = .87
+	catchTime  = 1.86
+)
 
-// Pull back, hold for 160 ms, drive through release, then recover.
-// The receiver gives ground under the catch before starting the next wind-up.
-func throwBeat(i int, t float64, solo bool) (load, drive, catch, ready float64) {
-	for j := 0; j < 4; j++ {
-		u := t - float64(j)*tossPeriod
-		if solo || j%2 == i {
-			load += ease((u-.04)/.37) - ease((u-.57)/.19)
-			drive += beat(u, .57, .805, 1.36)
-		}
-		if solo || j%2 != i {
-			ready += beat(u, 1.19, 1.8, 2.01)
-			catch += beat(u, 1.85, 2.0, tossPeriod)
-		}
+// An underarm toss passes the hip before the hand opens. The elbow stays
+// flexed in the same direction throughout the backswing and follow-through.
+func thrower(i int, t float64, solo bool) stancePose {
+	j := int(t / tossPeriod)
+	u := t - float64(j)*tossPeriod
+	a := stancePose{hip: point{0, -122}, front: point{32, -19}, back: point{-26, -19}}
+	upper, flex, guide, guideFlex := 25., 84., 23., 104.
+	if solo || j%2 == i {
+		// Step out during the backswing and stay loaded from .41 to .57.
+		step := ease((u-.16)/.25) - ease((u-1.10)/.27)
+		a.front = point{32 + 13*step, -19 - 11*math.Sin(pi*step)}
+		coil := ease((u-.02)/.39) - ease((u-.57)/.25)
+		shift := beat(u, .57, .91, 1.37)
+		a.hip = a.hip.add(point{-24*coil + 22*shift, 10*coil - 2*shift})
+		a.lean = -.035*coil + .15*shift
+		// The heel peels away around a fixed toe as the weight transfers.
+		a.backAngle = .46 * beat(u, .64, .94, 1.27)
+		toe := point{30, 17}
+		a.back = a.back.add(toe.sub(toe.turn(a.backAngle)))
+
+		// Hips initiate the throw, shoulder swings past, then elbow opens.
+		wind := ease((u - .03) / .38)
+		swing := ease((u - .60) / .33)
+		relax := ease((u - .96) / .42)
+		upper += -81*wind + 132*swing - 51*relax
+		flex += -63*wind - 9*ease((u-.66)/.14) + 10*ease((u-.81)/.15) + 62*relax
+		guide += 30*coil - 62*shift
+		guideFlex += -59*coil - 76*shift
+		a.open = beat(u, release-.04, release+.055, 1.41)
+	} else {
+		// The other player follows the wind-up, opening both arms
+		// before bringing the palms together to catch.
+		watch := beat(u, 0, .73, 1.48)
+		a.lean += .08 * watch
+		upper -= 15 * watch
+		flex -= 6 * watch
+		guide += 13 * watch
+		guideFlex -= 25 * watch
+		a.open = .35 * watch
 	}
-	return
+	if solo || j%2 != i {
+		// Wait with two palms under the descending bag. Cushion the catch
+		// through the elbows and knees, then bring the bag to the chest.
+		reach := beat(u, 1.31, catchTime, 2.06)
+		give := beat(u, catchTime, 2.01, tossPeriod)
+		a.hip = a.hip.add(point{10*reach - 17*give, 9 * give})
+		a.lean += .1*reach - .05*give
+		upper += 42*reach - 10*give
+		flex += -52*reach + 11*give
+		guide += 33*reach - 9*give
+		guideFlex += -20 * reach
+		a.open = max(a.open, beat(u, 1.38, catchTime, 1.97))
+	}
+	a.gaze = .06 - .23*beat(u, .72, 1.3, 1.85) + .11*beat(u, 1.77, 2.0, tossPeriod)
+	a.arms(upper, upper+flex, guide, guide+guideFlex)
+	return a
 }
-func flight(t float64, solo bool) (point, float64) { return trajectory(t, solo, bagPoint) }
-func trajectory(t float64, solo bool, palm func(int, float64, bool) point) (point, float64) {
+
+func bagGrip(i int, t float64, solo bool) (point, float64) {
+	a := thrower(i, t, solo)
+	x := 163.
+	if solo {
+		x = 338
+	}
+	if i == 1 {
+		x = W - x
+	}
+	d := 1 - 2*float64(i)
+	angle := math.Atan2(a.hand.y-a.nearElbow.y, a.hand.x-a.nearElbow.x)
+	center := a.hand.add(point{14, -12}.turn(angle))
+	return a.world(center, x, d), d * angle
+}
+
+func bagPoint(i int, t float64, solo bool) point {
+	b, _ := bagGrip(i, t, solo)
+	return b
+}
+func flight(t float64, solo bool) (point, float64) { return trajectory(t, solo, bagGrip) }
+func trajectory(t float64, solo bool, palm func(int, float64, bool) (point, float64)) (point, float64) {
 	j := min(3, int(t/tossPeriod))
 	from, to := j%2, 1-j%2
 	if solo {
@@ -37,19 +100,20 @@ func trajectory(t float64, solo bool, palm func(int, float64, bool) point) (poin
 	start := float64(j) * tossPeriod
 	r := (t - start - release) / (catchTime - release)
 	if r <= 0 {
-		return palm(from, t, solo), 0
+		return palm(from, t, solo)
 	}
 	if r >= 1 {
-		return palm(to, t, solo), 0
+		return palm(to, t, solo)
 	}
-	a, b := palm(from, start+release, solo), palm(to, start+catchTime, solo)
+	a, launch := palm(from, start+release, solo)
+	b, receive := palm(to, start+catchTime, solo)
 	p := a.to(b, r)
 	peak := [...]float64{183, 218, 161, 232}[j]
 	p.y -= 4 * peak * r * (1 - r)
 	if solo {
 		p.x += 52 * math.Sin(pi*r)
 	}
-	return p, 2 * pi * r * (1 - 2*float64(from))
+	return p, mix(launch, receive, r) + 2*pi*r*(1-2*float64(from))
 }
 func drawBag(c *gg.Context, b point, angle, u float64) {
 	c.Push()
@@ -71,42 +135,13 @@ func drawBag(c *gg.Context, b point, angle, u float64) {
 	c.Pop()
 }
 
-// The throw is an underarm arc. At full load the palm is behind the hip.
-// Keep the ball cupped on the same palm right up to the release frame.
-func thrower(i int, t float64, solo bool) stancePose {
-	load, drive, give, ready := throwBeat(i, t, solo)
-	a := stancePose{}
-	a.hip = point{-29*load + 33*drive - 19*give + 8*ready, -103 + 23*load + 21*give - 8*drive}
-	a.lean = -.12*load + .2*drive - .08*give + .1*ready
-	a.back = point{-42, -19 - 17*drive}
-	a.backAngle = .44 * drive
-	a.front = point{38 + 39*drive, -19 - 13*math.Sin(pi*drive)}
-	a.gaze = .13*load - .12*drive - .12*ready
-	behind := point{-116, -110}
-	waiting := point{61, -140}
-	a.hand = waiting.to(behind, load)
-	a.hand.y += 53 * math.Sin(pi*load)
-	a.hand = a.hand.to(point{127, -248}, drive)
-	a.hand.y += (1 - math.Sin(pi*load)) * 65 * math.Sin(pi*drive)
-	a.hand = a.hand.to(point{107, -183}, ready).to(point{56, -120}, give)
-	a.free = point{72 + 22*ready - 27*drive, -170 - 25*load - 26*ready + 45*drive + 31*give}
-	a.open = clamp(ready + drive)
-	return a
-}
-func bagPoint(i int, t float64, solo bool) point {
-	a := thrower(i, t, solo)
-	x := 163.
-	if solo {
-		x = 338
-	}
-	if i == 1 {
-		x = W - x
-	}
-	return a.world(a.hand.add(point{16, -12}), x, 1-2*float64(i))
-}
-func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
+func (s *Stage) toss(_ *image.RGBA, c *gg.Context, t float64) {
 	solo := len(s.Cast) == 1
-	socket := func(i int, t float64, solo bool) point { b := bagPoint(i, t, solo); b.x += s.offset(i); return b }
+	socket := func(i int, t float64, solo bool) (point, float64) {
+		b, angle := bagGrip(i, t, solo)
+		b.x += s.offset(i)
+		return b, angle
+	}
 	b, angle := trajectory(t, solo, socket)
 	shade(c, b.x, ground, 15+b.y/20)
 	for i := range s.Cast {
@@ -121,10 +156,14 @@ func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
 			i++
 		}
 		d := 1. - 2*float64(i%len(s.Cast))
+		c.Push()
+		c.Translate(b.x, b.y)
+		c.Rotate(angle)
 		for n := 0; n < 3; n++ {
-			x := b.x - d*(20-float64(n)*6)
-			line(c, seam, 7, x, b.y+19, x+d*2, b.y+12)
-			line(c, skin, 5, x, b.y+19, x+d*2, b.y+12)
+			x := -d * (20 - float64(n)*6)
+			line(c, seam, 7, x, 19, x+d*2, 12)
+			line(c, skin, 5, x, 19, x+d*2, 12)
 		}
+		c.Pop()
 	}
 }

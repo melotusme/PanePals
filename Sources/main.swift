@@ -49,7 +49,9 @@ final class Pet: NSImageView {
   var queue: [(Int, Double)] = []
   var next: Double = 0, surprise: Double = 0
   let gesture = PetGesture()
-  var walk = 0, direction = 1
+  var dailyMotion: DailyMotion?
+  private var dailyTick = 0
+  var direction = 1
   var key: String { "pet." + packs[index].id }
   var visible: Bool { !prefs.bool(forKey: key + "Hidden") }
   var boundsOnScreen: NSRect { (panel.screen ?? NSScreen.main!).visibleFrame }
@@ -93,32 +95,34 @@ final class Pet: NSImageView {
     save()
   }
   func save() { prefs.set(NSStringFromPoint(panel.frame.origin), forKey: key) }
+  static let actions = ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"]
+  static func poses(_ n: Int) -> [(Int, Double)] {
+    switch n {
+    case 0: return [(3, 0.18), (4, 0.22), (3, 0.19), (4, 0.28), (3, 0.15)]
+    case 1: return [(1, 0.12), (2, 0.22), (3, 0.14), (5, 1.65), (2, 0.44)]
+    case 2: return [(1, 0.14), (2, 0.16), (8, 2.4), (2, 0.35)]
+    case 3:
+      return [(6, 1.2)]
+    case 5: return [(1, 0.17), (0, 0.42)]
+    case 6: return [(21, 0.68), (22, 0.44), (21, 0.32), (22, 0.58), (23, 1.85)]
+    case 8: return [(18, 0.45), (19, 0.65), (20, 0.48), (19, 0.35), (20, 0.75)]
+    default: return []
+    }
+  }
   func performAction(_ n: Int) {
-    walk = 0
-    nap = false
+    dailyMotion = DailyMotion(rawValue: n)
+    dailyTick = 0
     next = 0
     surprise = ProcessInfo.processInfo.systemUptime + Double.random(in: 22...39)
-    switch n {
-    case 0: queue = [(3, 0.18), (4, 0.22), (3, 0.19), (4, 0.28), (3, 0.15)]
-    case 1: queue = [(1, 0.12), (2, 0.22), (3, 0.14), (5, 1.65), (2, 0.44)]
-    case 2: queue = [(1, 0.14), (2, 0.16), (8, 2.4), (2, 0.35)]
-    case 3:
-      queue = [(6, 1.2)]
-      nap = true
-    case 5: queue = [(1, 0.17), (0, 0.42)]
-    case 6: queue = [(21, 0.68), (22, 0.44), (21, 0.32), (22, 0.58), (23, 1.85)]
-    case 7: queue = [(15, 0.27), (16, 0.13), (17, 0.32), (16, 0.12), (15, 0.25), (2, 0.5)]
-    case 8: queue = [(18, 0.45), (19, 0.65), (20, 0.48), (19, 0.35), (20, 0.75)]
-    case 4:
-      queue = []
-      walk = 18
+    queue = Self.poses(n)
+    nap = n == 3
+    if dailyMotion == .walk {
       direction = panel.frame.midX > boundsOnScreen.midX ? -1 : 1
-    default: queue = []
     }
   }
   func tick(_ time: Double) {
     guard visible, drag == nil, !gesture.animate(self, time) else { return }
-    if controller.director.mode >= 2 && !nap && walk == 0 && queue.count < 2
+    if controller.director.mode >= 2 && !nap && dailyMotion == nil && queue.count < 2
       && !controller.playground.playing
     {
       let near = panel.frame.contains(NSEvent.mouseLocation)
@@ -129,17 +133,26 @@ final class Pet: NSImageView {
       mouseNear = near
     }
     guard time >= next else { return }
-    if walk > 0 {
-      let s = boundsOnScreen
-      let f = panel.frame
-      let dx = f.height * 0.085
-      if f.maxX + dx > s.maxX { direction = -1 }
-      if f.minX - dx < s.minX { direction = 1 }
-      strideFrame(18 - walk, direction)
-      panel.setFrameOrigin(NSPoint(x: f.minX + CGFloat(direction) * dx, y: f.minY))
-      walk -= 1
-      next = time + 0.115
-      if walk == 0 { save() }
+    if let motion = dailyMotion {
+      let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      let elapsed = Double(dailyTick) * 0.04
+      let pose = motion.pose(at: elapsed, reduced: reduced)
+      if motion == .walk {
+        let work = boundsOnScreen
+        let frame = panel.frame
+        let last = motion.pose(at: elapsed - 0.04, reduced: reduced)
+        let delta = frame.height * (pose.distance - last.distance)
+        if frame.maxX + delta > work.maxX { direction = -1 }
+        if frame.minX - delta < work.minX { direction = 1 }
+        let x = min(work.maxX - frame.width, max(work.minX, frame.minX + CGFloat(direction) * delta))
+        panel.setFrameOrigin(NSPoint(x: x, y: frame.minY))
+      }
+      image = pose.image(frames, facing: motion == .walk ? direction : 1)
+      dailyTick += 1
+      if elapsed >= motion.duration {
+        dailyMotion = nil
+        if motion == .walk { save() }
+      }
       return
     }
     if queue.isEmpty {
@@ -200,8 +213,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let sessions = SessionCenter()
   lazy var alerts = TerminalAlerts()
   lazy var playground = Playground()
+  var review: AnimationReview?
   let director = Director()
   func applicationWillTerminate(_ notification: Notification) {
+    review?.close()
     playground.stop()
     alerts.stop()
   }
@@ -227,6 +242,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   lazy var updater = Updater()
   func reloadPacks() {
+    review?.close()
     playground.stop()
     for pet in pets {
       pet.panel.orderOut(nil)
@@ -248,14 +264,32 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     for pet in pets { pet.resize(reset: reset) }
   }
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
+  func reviewItem(_ active: Int? = nil) -> Item {
+    let kind = playground.currentKind
+    var selected = playground.currentActors
+    if selected.isEmpty {
+      selected = pets.filter { $0.visible }
+      if let active, let i = selected.firstIndex(where: { $0.index == active }) {
+        selected.swapAt(0, i)
+      }
+    }
+    let actors = (selected.isEmpty ? pets : selected).prefix(2)
+    let team = actors.map { packs[$0.index] }
+    return Item("快捷预览…") {
+      guard !team.isEmpty else { return }
+      if self.review == nil { self.review = AnimationReview() }
+      self.review?.open(team, startingAt: kind)
+    }
+  }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
     menu.addItem(Item("展开会话", sessions.expanded) { self.sessions.show(active) })
     menu.addItem(Item("显示会话气泡", !sessions.hidden) { self.sessions.toggleBubble(active) })
     PetGesture.addGuide(menu)
     menu.addItem(.separator())
+    menu.addItem(reviewItem(active))
     let actions = menu.group("日常动作")
-    for (i, name) in ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"].enumerated() {
+    for (i, name) in Pet.actions.enumerated() {
       actions.addItem(
         Item(name) {
           self.playground.stop()
@@ -357,6 +391,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 if CommandLine.arguments.contains("--verify") {
   verifyRims()
+  verifyAnimationReview()
+  verifyDailyMotion()
   testSessions()
   testAlerts()
   try testClaude()

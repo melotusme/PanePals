@@ -2,9 +2,11 @@ package play
 
 import (
 	"image"
+	"image/draw"
 	"math"
 
 	"github.com/fogleman/gg"
+	xd "golang.org/x/image/draw"
 )
 
 // The six tread tops use exactly the centers, depth and half-thickness
@@ -49,20 +51,21 @@ func climbStride(progress float64) stride {
 	// both shoes touch down.
 	low := max(a.feet[0].y, a.feet[1].y)
 	high := min(a.feet[0].y, a.feet[1].y)
-	a.hip = point{(a.feet[0].x+a.feet[1].x)/2 - 5, min(low-64+19*ease((steps-5.5)/1.5), high-43)}
+	a.hip = point{(a.feet[0].x+a.feet[1].x)/2 - 5, max(low-100, min(low-72+15*ease((steps-5.5)/1.5), high-51))}
 	return a
 }
 
 // The far hand runs along a child-height rail up to the rear deck grip.
-func gripX(y float64) float64 { return 271 - (y-177)*.61 }
+func gripX(y float64) float64 { return 246 - (y-177)*.61 }
 func guide(c *gg.Context) {
-	bar(c, teal, 8, gripX(406), 406, 271, 177)
-	bar(c, foam, 6, gripX(406), 406, 112, 404)
+	bar(c, teal, 8, gripX(406), 406, 246, 177)
+	bar(c, foam, 6, gripX(406), 406, 90, 404)
 	bolt(c, gripX(406), 406)
-	bolt(c, 271, 177)
+	bar(c, teal, 8, 246, 177, 292, 159)
+	bolt(c, 292, 159)
 }
 
-func (a stride) paint(im *image.RGBA, c *gg.Context, f Frames) {
+func (a stride) paint(im *image.RGBA, c *gg.Context, f Frames, k wardrobe) {
 	for i, on := range a.planted {
 		if on {
 			contact(c, a.feet[i], 16, 4, 0, .56)
@@ -86,8 +89,27 @@ func (a stride) paint(im *image.RGBA, c *gg.Context, f Frames) {
 	split := 181.
 	y := a.hip.y + (palm.y-235)*scale
 	x := gripX(y) - (palm.x-23-split)*scale
-	x = max(a.hip.x-16, min(a.hip.x+16, x))
+	x = max(a.hip.x-6, min(a.hip.x+6, x))
 	hip := point{x, a.hip.y}
+	if k.shirt != nil {
+		hip.x -= 6
+		hip = a.supportedHip(hip)
+		a.paintLegs(im, hip, k)
+		c.Push()
+		c.Translate(hip.x, hip.y)
+		c.Scale(climbScale, climbScale)
+		c.MoveTo(-181, -235)
+		c.LineTo(181, -235)
+		c.LineTo(181, -18)
+		c.LineTo(64, -18)
+		c.CubicTo(55, 34, -62, 20, -65, -12)
+		c.LineTo(-181, -12)
+		c.ClosePath()
+		c.Clip()
+		c.DrawImage(src, -181, -271)
+		c.Pop()
+		return
+	}
 	// Lower-body scanlines are articulated separately, far leg first.
 	// Keep the sock rigid and absorb joint bend above the ankle.
 	for _, i := range []int{1, 0} {
@@ -133,4 +155,58 @@ func climbRow(im, src *image.RGBA, row int, x, sy float64, l, r int) {
 			im.Pix[j+k] = pix[k] + uint8(int(im.Pix[j+k])*(255-int(pix[3]))/255)
 		}
 	}
+}
+
+// Size both legs together in the same projection. A foot target is the
+// underside of its shoe, so the knee bends forward toward the next step.
+const climbProjection = .75
+
+// The leg on the lower tread sets the limit on how far the pelvis
+// can rise. Keep a small bend in that knee while lifting the other shoe.
+func (a stride) supportedHip(hip point) point {
+	for i, sole := range a.feet {
+		off := []float64{-15, 14}[i]
+		dx := (sole.x-hip.x)/climbProjection - off
+		reach := math.Sqrt(max(0., math.Pow(2*legLink-1, 2)-dx*dx))
+		hip.y = max(hip.y, sole.y-climbProjection*(reach+27))
+	}
+	return hip
+}
+
+func (a stride) legs(hip point) stancePose {
+	p := stancePose{hip: point{96, 58}}
+	for i, sole := range a.feet {
+		foot := p.hip.add(point{(sole.x - hip.x) / climbProjection, (sole.y-hip.y)/climbProjection - 19})
+		if i == 0 {
+			p.back = foot
+		} else {
+			p.front = foot
+		}
+	}
+	return p
+}
+
+// With the heel tucked up, the knee opens laterally. Shorten both
+// projected links equally rather than folding the ankle back on itself.
+func stairLeg(p stancePose, front bool) legPose {
+	q := p.lowerBody(front)
+	mid := q.hip.to(q.ankle, .5)
+	offset := q.knee.sub(mid)
+	shin := q.ankle.sub(mid)
+	const maxSlope = 1.05
+	if den := offset.x + maxSlope*offset.y; den > 0 {
+		q.knee = mid.to(q.knee, clamp((shin.x+maxSlope*shin.y)/den))
+	}
+	return q
+}
+
+func (a stride) paintLegs(dst *image.RGBA, hip point, k wardrobe) {
+	p := a.legs(hip)
+	src := image.NewRGBA(image.Rect(0, 0, 248, 200))
+	c := gg.NewContextForRGBA(src)
+	c.SetLineCapRound()
+	leg(c, stairLeg(p, true), k, false)
+	leg(c, stairLeg(p, false), k, true)
+	x, y := int(hip.x-p.hip.x*climbProjection), int(hip.y-p.hip.y*climbProjection)
+	xd.BiLinear.Scale(dst, image.Rect(x, y, x+186, y+150), src, src.Rect, draw.Over, nil)
 }

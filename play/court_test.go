@@ -19,7 +19,7 @@ func TestRacketSwing(t *testing.T) {
 			p, hit := s.shot(i, at)
 			end, finish := s.shot(i, at+.19)
 			x, d := s.origin(i)
-			hand := p.world(p.hand, x, d)
+			hand := p.world(p.free, x, d)
 			if math.Abs(hit.sub(hand).length()-110) > .01 || d*(hit.x-hand.x) <= 0 || wind.bat >= p.bat || p.bat >= end.bat || load.y >= hit.y || finish.y <= hit.y {
 				t.Fatal("swing", load, hit, finish)
 			}

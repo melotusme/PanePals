@@ -89,7 +89,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 			}
 			contact(c, p.foot, 84, 11, 0, .31)
 		case u < 1.39:
-			climbStride((u+1.08)/2.37).paint(im, c, f)
+			climbStride((u+1.08)/2.37).paint(im, c, f, s.costumes[i])
 			continue
 		case u < 1.93:
 			// Stay on the platform until both feet are down, squat, then sit.

@@ -48,23 +48,48 @@ func wheel(c *gg.Context, x, y, travel float64) {
 	dot(c, ink, x, y, 5)
 	dot(c, "#FBDB72", x-1, y-1, 3)
 }
+
+// The low deck sits below the wheel hubs. During the push, rotate about
+// the front sole until the trailing shoe can reach pavement without
+// stretching its shin beyond the pose renderer’s limit.
+const roadOffset = 11.
+
+func pushFoot(sole, heel point, size, tilt float64) (float64, float64) {
+	dx := sole.x - heel.x
+	dy := heel.y - sole.y
+	if dx <= 0 {
+		return tilt, 0
+	}
+	target := (roadOffset + 3) * 416 / size
+	weight := ease((185 - heel.x) / 63)
+	if weight <= 0 {
+		return tilt, 0
+	}
+	farthest := dy + maxKick*weight
+	angle := math.Atan2(farthest, dx) - math.Asin(min(1., target/math.Hypot(dx, farthest)))
+	tilt = max(-.2, min(angle, tilt))
+	extension := ((target+dx*math.Sin(tilt))/math.Cos(tilt) - dy) / weight
+	return tilt, min(maxKick, max(0., extension))
+}
+
 func (s *Stage) ride(im *image.RGBA, c *gg.Context, f Frames, i int, t, x float64) {
 	u := t - .18*float64(len(s.Cast)-1-i)
 	n, distance := stroke(u)
 	x += distance
 	y := 490. + float64(1-i)*14
-	// The wheel centre sits nine units below the top of the deck.
 	col, shine := teal, foam
 	if i == 1 {
 		col, shine = coral, "#FFBE86"
 	}
-	contact(c, point{x + 14, y + 29}, 126, 11, 0, .37)
+	contact(c, point{x + 14, y + roadOffset}, 126, 11, 0, .37)
 	for _, off := range []float64{-66, 83} {
-		wheel(c, x+off, y+9, distance)
+		wheel(c, x+off, y+roadOffset-20, distance)
 	}
-	bar(c, col, 10, x-65, y+3, x+68, y+3)
-	line(c, shine, 4, x-62, y, x+63, y)
-	bar(c, col, 9, x+83, y+9, x+62, y-49)
+	bar(c, col, 10, x-66, y+roadOffset-20, x-46, y+3)
+	bar(c, col, 10, x-46, y+3, x+68, y+3)
+	line(c, shine, 4, x-44, y, x+63, y)
+	bar(c, col, 9, x+65, y+3, x+83, y+roadOffset-20)
+	bar(c, col, 9, x+83, y+roadOffset-20, x+62, y-49)
 	p := pinned(x, y-3, 326, 1, 0, stance[n].x, stance[n].y)
 	grip := point{x + 54, y - 122}
 	rider := f[PushOff+n]
@@ -80,12 +105,13 @@ func (s *Stage) ride(im *image.RGBA, c *gg.Context, f Frames, i int, t, x float6
 		delta := point{hand.x - sole.x, hand.y - sole.y}
 		tilt := math.Atan2(-116, 54) - math.Atan2(delta.y, delta.x)
 		size := min(344., max(310., 416*math.Hypot(116, 54)/math.Hypot(delta.x, delta.y)))
-		p = pinned(x, y-3, size, 1, tilt, sole.x, sole.y)
+		kick := 0.
 		if n >= 3 && n <= 6 {
 			heel := edge(rider, 20, 279, 155, 361, false, point{94, 342})
-			ground := p.mark(heel.x, heel.y)
-			p.kick = min(65., max(0., (y+29-ground.y)*416/(size*math.Cos(tilt))))
+			tilt, kick = pushFoot(sole, heel, size, tilt)
 		}
+		p = pinned(x, y-3, size, 1, tilt, sole.x, sole.y)
+		p.kick = kick
 		grip = p.mark(hand.x, hand.y)
 	} else {
 		// Standard packs can use the profile stance without the run cycle.

@@ -88,6 +88,93 @@ func pennant(c *gg.Context, x, y, t, grow float64) {
 	shape(c, coral, 4, x, y, x+28*grow, y-4*wave, x+59*grow, y+13+6*wave, x+27*grow, y+25-3*wave, x, y+28)
 	bolt(c, x, y)
 }
+
+type shovelStroke struct {
+	body         pose
+	cell         int
+	pivot        point
+	angle, scoop float64
+}
+
+// Rotate around the centre of the grip, keeping the shaft inside both
+// fists. Use the very same moving blade to release each grain of sand.
+func (s *Stage) scoopAt(t, center float64, i int) shovelStroke {
+	solo := len(s.Cast) == 1
+	f := s.Cast[i]
+	d := 1. - 2*float64(i)
+	period := 1.08 * float64(len(s.Cast))
+	u := t - 1.08*float64(i)
+	// Six scoops. Give the partner time to pour before reaching in.
+	r := 0.
+	if u > 0 && t < 6.48 {
+		r = math.Mod(u, period) / period
+	}
+	plunge := beat(r, .01, .22, .43)
+	lift := beat(r, .24, .48, .9)
+	tip := beat(r, .47, .61, .83)
+	if !solo {
+		plunge = beat(r, 0, .14, .29)
+		lift = beat(r, .15, .31, .69)
+		tip = beat(r, .3, .41, .59)
+	}
+	lean := plunge*.13 - lift*.066 + .025*math.Sin(4*t+float64(i))
+	spot := center
+	if s.Kind == Castle {
+		spot -= 42 * d * ease((t-1.25)/2.7)
+	}
+	p := pose{foot: point{spot - 206*d, 464}, dir: d, height: 310, tilt: lean, nod: .09*plunge - .06*tip + .038*math.Sin(t*4-1)}
+	p.scoop = point{13*plunge + 8*tip, -21*lift + 6*plunge}
+	// Watch the other player pour, then take the next scoop.
+	if !solo {
+		p.nod += .076 * beat(r, .59, .8, .99)
+	}
+	n := 0
+	if plunge > .93 {
+		n = 1
+	}
+	if t > 7.14 {
+		n = 3 + int(4*t+float64(i))%2
+		p.dir = -d
+		p.tilt = .07 * math.Sin(5*t+float64(i))
+	}
+	p = p.bounded()
+	hand := p.local(66+p.scoop.x, -64+p.scoop.y)
+	if f[Scoop] != nil {
+		n = Scoop + 1
+		if plunge > .36 {
+			n = Scoop
+		}
+		if t > 6.98+float64(i)*.13 {
+			n = Scoop + 2
+		}
+		if t > 7.42+float64(i)*.13 {
+			n = Scoop + 3
+		}
+		p = pinned(spot-214*d, 469, 355, d, lean*.47, 174, 339)
+		p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
+		p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
+		p = p.bounded()
+		hand = p.mark(229+p.scoop.x, 267+p.scoop.y)
+		if n == Scoop {
+			hand = p.mark(211, 314)
+		}
+	}
+	angle := .11 + .35*plunge - .70*lift + .35*tip
+	if n == Scoop {
+		angle = .26 + .075*plunge
+	}
+	if r >= .52 || tip > .72 {
+		lift = 0
+	}
+	return shovelStroke{p, n, hand, angle, lift}
+}
+
+func (s shovelStroke) load() point {
+	v := point{104, -13}.turn(s.angle)
+	v.x *= s.body.dir
+	return s.pivot.add(v)
+}
+
 func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 	castle := s.Kind == Castle
 	solo := len(s.Cast) == 1
@@ -97,71 +184,15 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 	}
 	finish := ease((t - 6.55) / .55)
 	for i, f := range s.Cast {
+		stroke := s.scoopAt(t, center, i)
+		p, n, hand := stroke.body, stroke.cell, stroke.pivot
 		d := 1. - 2*float64(i)
-		period := 1.08 * float64(len(s.Cast))
-		u := t - 1.08*float64(i)
-		// Six scoops. Give the partner time to pour before reaching in.
-		r := 0.
-		if u > 0 && t < 6.48 {
-			r = math.Mod(u, period) / period
-		}
-		plunge := beat(r, .01, .22, .43)
-		lift := beat(r, .24, .48, .9)
-		tip := beat(r, .47, .61, .83)
-		if !solo {
-			plunge = beat(r, 0, .14, .29)
-			lift = beat(r, .15, .31, .69)
-			tip = beat(r, .3, .41, .59)
-		}
-		lean := plunge*.13 - lift*.066 + .025*math.Sin(4*t+float64(i))
-		spot := center
-		if s.Kind == Castle {
-			spot -= 42 * d * ease((t-1.25)/2.7)
-		}
-		p := pose{foot: point{spot - 206*d, 464}, dir: d, height: 310, tilt: lean, nod: .09*plunge - .06*tip + .038*math.Sin(t*4-1)}
-		p.scoop = point{13*plunge + 8*tip, -21*lift + 6*plunge}
-		// Watch the other player pour, then take the next scoop.
-		if !solo {
-			p.nod += .076 * beat(r, .59, .8, .99)
-		}
-		n := 0
-		if plunge > .93 {
-			n = 1
-		}
-		if t > 7.14 {
-			n = 3 + int(4*t+float64(i))%2
-			p.dir = -d
-			p.tilt = .07 * math.Sin(5*t+float64(i))
-		}
-		p = p.bounded()
-		hand := p.local(66+p.scoop.x, -64+p.scoop.y)
 		if f[Scoop] != nil {
-			n = Scoop + 1
-			if plunge > .36 {
-				n = Scoop
-			}
-			if t > 6.98+float64(i)*.13 {
-				n = Scoop + 2
-			}
-			if t > 7.42+float64(i)*.13 {
-				n = Scoop + 3
-			}
-			p = pinned(spot-214*d, 469, 355, d, lean*.47, 174, 339)
-			p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
-			p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
-			p = p.bounded()
-			hand = p.mark(248+p.scoop.x, 262+p.scoop.y)
-			if n == Scoop {
-				hand = p.mark(227, 313)
-			}
 			contact(c, point{p.foot.x, 472}, 87, 11, 0, .31)
 		}
 		p.paint(im, f[n])
 		if finish < 1 {
-			angle := .23 + .39*plunge - .94*lift + .44*tip + .97*finish
-			if n == Scoop {
-				angle = .29 + .083*plunge
-			}
+			angle := stroke.angle + .97*finish
 			col := []string{coral, teal}[i]
 			c.Push()
 			c.Translate(hand.x, hand.y)
@@ -171,18 +202,20 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			bar(c, col, 8, -26, -9, -26, 9)
 			shape(c, col, 4, 81, -8, 113, -16, 125, -8, 125, 8, 113, 16, 81, 8)
 			line(c, milk, 3, 91, -4, 113, -9)
-			if lift > .16 && tip < .72 && r < .52 {
+			if lift := stroke.scoop; lift > .16 {
 				oval(c, sandMid, 104, -13, 16*lift, 9*lift)
 			}
 			c.Pop()
 			// Both hands close over the handle; keep the blade in front.
-			p.fingers(im, f[n], hand, 18)
 			if f[Scoop] != nil {
-				near := p.mark(209+p.scoop.x, 270+p.scoop.y)
+				near, far := p.mark(209+p.scoop.x, 270+p.scoop.y), p.mark(248+p.scoop.x, 262+p.scoop.y)
 				if n == Scoop {
-					near = p.mark(198, 316)
+					near, far = p.mark(198, 316), p.mark(227, 313)
 				}
+				p.fingers(im, f[n], far, 18)
 				p.fingers(im, f[n], near, 20)
+			} else {
+				p.fingers(im, f[n], hand, 18)
 			}
 		}
 	}
@@ -199,8 +232,9 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			if r < 0 || r > 1 {
 				continue
 			}
-			x := center - d*(69*(1-r)+float64(j%5-2)*9*r)
-			y := mix(321, 472-11*float64(k), r) - 4*r*(1-r)*(69+float64((j*31)%38))
+			release := s.scoopAt(t-.5*r, center, k%len(s.Cast)).load()
+			x := mix(release.x, center-d*float64(j%5-2)*9, r)
+			y := mix(release.y, 472-11*float64(k), r) - 4*r*(1-r)*(69+float64((j*31)%38))
 			dot(c, []string{sandDark, sandMid, sandLight}[j%3], x, y, 3+float64(j%4))
 		}
 	}

@@ -19,6 +19,17 @@ func cloud(c *gg.Context, x, y float64) {
 		}
 	}
 }
+
+// Leave room for both cloud rims even when the second rider starts late.
+// The crest is the contact surface, shared by shoes and the cloud drawing.
+func cloudCrest(u, d float64, pair bool) point {
+	lift := ease((u - .45) / 1.89)
+	x := 432. + 58*math.Sin(pi*lift)
+	if pair {
+		x = 432 - d*(196+26*math.Sin(pi*lift))
+	}
+	return point{x, 388 + 32*beat(u, .06, .42, .76) - 634*lift}
+}
 func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 	for i, f := range s.Cast {
 		d := 1. - 2*float64(i)
@@ -31,20 +42,21 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 		switch s.Kind {
 		case Fly:
 			lift := ease((u - .45) / 1.89)
-			settle := beat(u, .06, .42, .76)
-			p.foot = point{x + 58*d*math.Sin(pi*lift), 435 + 32*settle - 634*lift}
-			p.bend = .75 * settle
-			p.tilt = -.13 * math.Sin(2*pi*lift)
-			cloud(c, p.foot.x, p.foot.y+39)
-			n := 16
-			if f[Climb] != nil && u < .51 {
-				n = Climb + 8
-				p.height = 342
-				p.bend *= .45
-			} else if f[Scoop] != nil && u >= .51 {
-				n = Scoop + 6
-				p.height = 340
+			top := cloudCrest(u, d, len(s.Cast) > 1)
+			cloud(c, top.x, top.y+89)
+			n, size := 16, 277.
+			if f[Climb] != nil {
+				n, size = Climb+10, 326
+				if u < .44 {
+					n = Climb + 8
+				}
+				if u > .72 && f[Scoop] != nil {
+					n = Scoop + 9
+				}
 			}
+			p = grounded(f[n], top.x, top.y+7, size, d, -.055*math.Sin(2*pi*lift))
+			p.bend = .22 * beat(u, .06, .36, .55)
+			p.nod = -.04 * math.Sin(pi*lift)
 			p.paint(im, f[n])
 			for j := 0; j < 6; j++ {
 				v := float64(j)
@@ -54,14 +66,12 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 			s.ride(im, c, f, i, t, x)
 		case Garden:
 			dip := ease((u - .46) / 1.19)
-			p.foot.y += 354*dip - 25*beat(u, 0, .39, .77)
+			p.foot.y += 354 * dip
+			p.nod = -.04 * beat(u, 0, .39, .77)
 			p.tilt = .16 * math.Sin(pi*dip)
 			n := 3 + int(4*t)%2
 			if dip > .12 {
 				n = 20
-				if f[Scoop] != nil {
-					n = Scoop + 10
-				}
 			}
 			if dip > .61 {
 				n = 19

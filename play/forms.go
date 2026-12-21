@@ -127,7 +127,11 @@ func breeze(c *gg.Context, x, y, d, t, size float64, near bool) {
 
 func accents(c *gg.Context, x, y, d, t, size float64) {
 	for _, m := range bajiQuan {
-		v := (t - m.at) / .32
+		impact := m.at
+		if m.cell == 5 {
+			impact += .14
+		} // The stamping foot lands after the knee descends.
+		v := (t - impact) / .32
 		if v < 0 || v >= 1 {
 			continue
 		}
@@ -135,7 +139,7 @@ func accents(c *gg.Context, x, y, d, t, size float64) {
 		case 5:
 			c.SetRGBA(.99, .7, .26, .88*(1-v))
 			c.SetLineWidth(6 * (1 - v))
-			c.DrawEllipse(x+d*size*.21, y, 14+140*math.Sqrt(v), 5+22*v)
+			c.DrawEllipse(x+d*size*99/416, y, 14+140*math.Sqrt(v), 5+22*v)
 			c.Stroke()
 		case 3, 6, 7, 9:
 			for j := -2; j <= 2; j++ {
@@ -169,6 +173,175 @@ func taiClock(t float64) float64 {
 	}
 	return 10.8
 }
+
+// Measure the stance in each drawing independently. Alternating between
+// sheets otherwise moves the soles even during a stationary guard.
+type formMarks struct {
+	top, head, back, front, bottom int
+}
+
+func measureForm(im *image.RGBA) formMarks {
+	span := func(y int, largest bool) (int, int) {
+		left, right, start := 384, 0, -1
+		for x := 11; x <= 373; x++ {
+			if x < 373 && im.Pix[y*im.Stride+4*x+3] > 135 {
+				if start < 0 {
+					start = x
+				}
+				continue
+			}
+			if start >= 0 && x-start >= 4 {
+				if !largest {
+					left = min(left, start)
+					right = x
+				} else if x-start > right-left {
+					left = start
+					right = x
+				}
+			}
+			start = -1
+		}
+		return left, right
+	}
+	var m formMarks
+	for y := 36; y < 398; y++ {
+		l, r := span(y, false)
+		if l >= r {
+			continue
+		}
+		if m.top == 0 {
+			m.top = y
+		}
+		m.bottom = y
+	}
+	if m.bottom-m.top < 150 {
+		return formMarks{}
+	}
+	l, r := span(m.top+69, true)
+	m.head = (l + r) / 2
+	y := m.bottom - 13
+	l, r = span(y, false)
+	if l >= r {
+		return formMarks{}
+	}
+	if r-l < 75 {
+		m.back, m.front = l+(r-l)/4, r-(r-l)/4
+		return m
+	}
+	mid := (l + r) / 2
+	a, b := mid, mid
+	for a > l && im.Pix[y*im.Stride+4*a+3] < 136 {
+		a--
+	}
+	for b < r && im.Pix[y*im.Stride+4*b+3] < 136 {
+		b++
+	}
+	m.back, m.front = (a+l)/2, (b+r)/2
+	return m
+}
+
+type formStance struct {
+	back, front point
+	center      point
+}
+
+// During the slow form one foot opens at a time. The horse stance is
+// entered with a short hop. The knee lift keeps the rear shoe planted.
+func stanceAt(t float64, base int, lean float64) formStance {
+	hard := base == HorseStance
+	back, front := 0., 0.
+	height, shift := 338., 0.
+	width, lift := 74., 10.
+	switch base {
+	case HorseStance:
+		width, lift = 99, 15
+		back = ease((t-.40)/.32) - ease((t-5.49)/.32)
+		front = back
+		knee := ease((t-1.89)/.30) - ease((t-2.37)/.30)
+		shift = -74*knee + 28*beat(t, 2.87, 3.25, 3.83) + 19*beat(t, 4.09, 4.36, 4.88)
+		height = 341 - 27*back + 24*knee - 8*beat(t, 2.43, 2.53, 2.75) - 6*beat(t, 3, 3.25, 3.82)
+	case FormA:
+		front = ease((t-.26)/.4) - ease((t-9.13)/.31)
+		back = ease((t-.68)/.38) - ease((t-9.44)/.31)
+	default:
+		front = ease((t-.28)/.52) - ease((t-9.05)/.52)
+		back = ease((t-.87)/.58) - ease((t-9.58)/.52)
+	}
+	a := point{-20 - (width-20)*back, -lift * math.Sin(pi*back)}
+	b := point{20 + (width-20)*front, -lift * math.Sin(pi*front)}
+	if hard {
+		// Draw the lead foot in before the raised-knee key, then stamp
+		// back out of it. The rear contact remains fixed throughout.
+		drawIn := ease((t-1.90)/.14) - ease((t-2.52)/.14)
+		b.x -= 49 * drawIn
+		b.y -= 26 * drawIn
+		height -= a.y
+	} else {
+		shift = .5*(a.x+b.x) + 9*math.Sin(t*2.2)*math.Sin(pi*t/10.8)
+		height -= 3 * math.Sin(pi*t/10.8)
+	}
+	return formStance{a, b, point{shift + lean*300, -height}}
+}
+
+// Register the painted head and each planted foot separately. The pant legs
+// absorb the small differences in stance width below the waist, keeping the
+// upper-body drawing intact. Never blend two faces or duplicate the arms.
+func alignForm(src *image.RGBA, m formMarks, s formStance, raised bool) *image.RGBA {
+	const floor = 388
+	out := image.NewRGBA(src.Rect)
+	if raised {
+		m.back = (m.back + m.front) / 2
+		m.front = m.back
+		s.front = s.back
+	}
+	back := s.back.add(point{float64(192 - m.back), float64(floor - m.bottom)})
+	front := s.front.add(point{float64(192 - m.front), float64(floor - m.bottom)})
+	top := s.center.add(point{float64(192 - m.head), float64(floor - m.top)})
+	for y := 0; y < 416; y++ {
+		hip := floor - 136
+		if !raised && m.front-m.back < 54 {
+			hip = floor - 109
+		}
+		legs := ease(float64(y-hip) / float64(floor-34-hip))
+		if legs == 0 {
+			// One rigid translation across the entire upper-body row.
+			dx, sy := int(math.Round(top.x)), y-int(math.Round(top.y))
+			if sy >= 0 && sy < 416 && dx > -384 && dx < 384 {
+				off := max(0, dx) * 4
+				start := max(0, -dx) * 4
+				copy(out.Pix[y*out.Stride+off:(y+1)*out.Stride], src.Pix[sy*src.Stride+start:(sy+1)*src.Stride])
+			}
+			continue
+		}
+		a, b := top.to(back, legs), top.to(front, legs)
+		left, right := float64(m.back)+a.x, float64(m.front)+b.x
+		mid := (left + right) * .5
+		half := max(7., (right-left)*.5-17)
+		for x := 0; x < 384; x++ {
+			v := clamp((float64(x) - mid + half) / (2 * half))
+			if !raised && m.front-m.back < 54 && right-left > float64(m.front-m.back) {
+				// Narrow stances have touching shoes. Split along their seam
+				// while opening instead of stretching the seam into a band.
+				if math.Abs(float64(x)-mid) < (right-left-float64(m.front-m.back))*.5 {
+					continue
+				}
+				if float64(x) < mid {
+					v = 0
+				} else {
+					v = 1
+				}
+			}
+			u, w := x-int(math.Round(mix(a.x, b.x, v))), y-int(math.Round(mix(a.y, b.y, v)))
+			if u < 0 || u >= 384 || w < 0 || w >= 416 {
+				continue
+			}
+			i, j := y*out.Stride+x*4, w*src.Stride+u*4
+			copy(out.Pix[i:i+4], src.Pix[j:j+4])
+		}
+	}
+	return out
+}
+
 func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 	hard := s.Kind == Baji
 	for i, f := range s.Cast {
@@ -194,6 +367,13 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		n := base + cell
 		p := grounded(f[n], x, y, size, d, lean)
+		frame := f[n]
+		if src, ok := frame.(*image.RGBA); ok && src.Rect == image.Rect(0, 0, 384, 416) {
+			if m := measureForm(src); m.bottom > 0 {
+				frame = alignForm(src, m, stanceAt(u, base, lean), hard && cell == 4)
+				p = pinned(x, y, size, d, 0, 181, 353)
+			}
+		}
 		if !hard {
 			breeze(c, x, y, d, u, size, false)
 		}
@@ -203,11 +383,11 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 			if hard {
 				n = [...]int{15, 15, 10, 13, 11, 15, 13, 12, 10, 13, 15, 15}[cell]
 			}
-			p.foot = point{x, y}
-			p.height = size * .81
+			frame = f[n]
+			p = grounded(frame, x, y, size*.81, d, lean)
 		}
 		contact(c, point{x, y}, size*.37, 18, 0, .34)
-		p.paint(im, f[n])
+		p.paint(im, frame)
 		if hard {
 			accents(c, x, y, d, u, size)
 		} else {

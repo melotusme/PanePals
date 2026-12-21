@@ -30,11 +30,13 @@ type pose struct {
 	reach, scoop                        point
 }
 
+const maxKick = 14.
+
 // Bound offsets in source pixels before both prop placement and rasterization.
 // Larger requests used to fold the sampling grid over itself at the wrist.
 func (p pose) bounded() pose {
 	p.bend = min(.24, max(0., p.bend))
-	p.kick = min(14., max(0., p.kick))
+	p.kick = min(maxKick, max(0., p.kick))
 	p.plant = min(.32, max(0., p.plant))
 	p.nod = min(.055, max(-.055, p.nod))
 	p.reach = p.reach.limit(10)
@@ -158,11 +160,8 @@ func duet(dst *image.RGBA, cast Cast, pivot point, height, bend, sway, open floa
 	for i, f := range cast {
 		d := 1. - 2*float64(i)
 		if enhanced {
-			n := Scoop + 6
-			if open > .087 {
-				n++
-			}
-			palm := edge(f[n], 254, 94, 360, 187, true, point{313, 141})
+			n := bounceCell(f, open)
+			palm := edge(f[n], 254, 94, 360, 213, true, point{313, 141})
 			// Meet at the palm, not the tips of the outstretched fingers.
 			// Scale about this shared grip so differently drawn soles reach
 			// the same trampoline at touchdown without moving either wrist.
@@ -172,17 +171,16 @@ func duet(dst *image.RGBA, cast Cast, pivot point, height, bend, sway, open floa
 			}
 			sole := edge(f[n], 30, 228, 333, 361, false, point{181, 334})
 			tilt := open*.34 + d*sway*.68
-			crouch := min(.24, bend*.4)
+			// Keep each body at the same scale during compression. The feet
+			// follow the fabric, while bent knees lower the joined hands.
 			h := 1.18 * height
-			down := point{(sole.x - palm.x) * d, sole.y - palm.y - 48*crouch}.turn(tilt * d)
-			distance := height * (.54 - .115*bend)
-			if down.y > 0 {
-				grounded := min(height*1.28, max(height*1.05, distance*416/down.y))
-				h = mix(grounded, h, ease(open/.087))
+			distance := height * .54
+			if down := sole.y - palm.y; down > 0 {
+				size := min(height*1.28, max(height*1.05, distance*416/down))
+				h = mix(size, h, ease(open/.087))
 			}
 			p := pinned(pivot.x, pivot.y-distance, h, d, tilt, palm.x, palm.y)
-			p.bend = crouch
-			p.foot.y -= 48 * crouch * h / 416
+			p.bend = .23 * bend
 			p.nod = -.05*open - .33*d*sway
 			if len(cast) == 1 {
 				p.paint(dst, f[n])

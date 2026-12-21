@@ -66,8 +66,8 @@ func butterfly(c *gg.Context, t, x, y float64) {
 }
 func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 	// One counts while the other hides. A butterfly gives away the hiding spot.
-	x := 432. + 238*math.Sin(t*1.3)
-	y := 92 + 32*math.Sin(2*t)
+	x := 432. + 238*math.Sin(t*4*pi/8)
+	y := 92 + 32*math.Sin(t*6*pi/8)
 	for i, f := range s.Cast {
 		d := 1. - 2*float64(i)
 		u := math.Mod(t+float64(i)*4, 8)
@@ -77,7 +77,7 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		duck := ease((u-.68)/.66) - ease((u-2.76)/.43) + .62*beat(u, 3.52, 3.86, 4.39)
 		pop := beat(u, 2.8, 3.22, 3.64) + beat(u, 3.97, 4.48, 5)
-		p := pose{foot: point{base + d*44*pop, 466 + 309*duck - 39*pop}, height: 285, dir: d, tilt: .18*pop - .1*duck, nod: .07 * math.Cos(3*t)}
+		p := pose{foot: point{base, 466 + 309*duck}, height: 285, dir: d, tilt: .17*pop - .08*duck, nod: .07 * math.Cos(3*t)}
 		n := 0
 		switch {
 		case u < .68:
@@ -90,15 +90,11 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 			n = 2
 		case u < 6.7:
 			n = 3 + int(t*3)%2
-			p.dir = -d
 		default:
 			n = 19
 		}
-		if n == 20 && f[Scoop] != nil {
-			n = Scoop + 10
-			p.tilt = .04 * pop
-			p.foot.y += 23
-		}
+		// Keep the seated pose through the reveal. Switching to a standing
+		// cell here used to change the height of the head in one frame.
 		// Clip the crouched body behind its own flower bed.
 		p.paint(im.SubImage(image.Rect(0, 0, W, 506)).(*image.RGBA), f[n])
 		hedge(c, t+float64(i), base, 514, 1+.14*duck)
@@ -134,25 +130,36 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 		if u > 5 && reach > .63 {
 			n = 2
 		}
-		if f[Scoop] != nil {
-			n = Scoop + 10
-			// The leaning pose leads with its face. Clear the edge even
-			// on the short first peek, keeping the feet closer to the rim.
-			p.tilt = -.08 * reach
-			p.foot.x = edgeX + outward*height*(-.38+.64*ease(reach/.75)+.025*reach)
-			p.bend = .15 * math.Sin(pi*reach)
-		}
-		if s.Kind == InsideLeft || s.Kind == InsideRight {
+		inside := s.Kind == InsideLeft || s.Kind == InsideRight
+		if inside {
 			p.dir = outward
-			p.tilt = .06 * reach
-			p.foot.x = edgeX + outward*height*(-.46+.54*ease(reach/.78)+.065*reach)
-			if f[Scoop] == nil {
-				p.tilt = .25 * reach
-				p.foot.x = edgeX + outward*height*(-.36+.49*ease(reach/.82)+.06*reach)
-			}
+			p.tilt = .25 * reach
+			p.foot.x = edgeX + outward*height*(-.36+.49*ease(reach/.82)+.06*reach)
+		}
+		if f[Scoop] != nil {
+			// Step up behind the rim, then lean from a fixed base. The head
+			// leads the reveal and withdraws before the hidden step back.
+			n = Scoop + 10
+			p = rimStance(edgeX, base, height, outward, inside, reach)
 		}
 		p.paint(im, f[n])
 	}
+}
+
+func rimStance(edgeX, base, height, outward float64, inside bool, reach float64) pose {
+	d, tilt, stop := -outward, -.29, .13
+	if inside {
+		d, tilt, stop = outward, .31, -.12
+	}
+	step := ease(reach / .52)
+	lean := ease((reach - .21) / .72)
+	return pose{foot: point{edgeX + outward*height*mix(-.48, stop, step), base}, height: height, dir: d, tilt: tilt * lean, bend: .16 * math.Sin(pi*step), nod: .045 * lean}
+}
+
+func hammockTravel(t float64) (dx, dy, angle float64) {
+	const length = 485.
+	angle = .024 * math.Sin(2*pi*t/4)
+	return length * math.Sin(angle), length * (math.Cos(angle) - 1), angle
 }
 
 func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
@@ -163,26 +170,40 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 			x -= 164 * d
 		}
 		u := t + .47*float64(i)
-		breath := math.Sin(2.4 * u)
+		phase := 2 * pi * u / 4
+		breath := math.Sin(phase * 1.5)
+		bedY := 540.
+		roll := 0.
 		if s.Kind == Hammock {
+			// Anchor the ends above the loaded centre. The suspended bed
+			// rises very slightly at both limits of its pendulum path.
+			anchor := x
+			dx, dy, angle := hammockTravel(u)
+			x += dx
+			bedY += dy
+			roll = angle
 			for _, dx := range []float64{-154, 154} {
-				bar(c, lemon, 5, x+dx, 5, x+dx, 540)
-				bolt(c, x+dx, 7)
+				bar(c, lemon, 5, anchor+dx, 5, x+dx, bedY-50)
+				bar(c, teal, 9, x+dx, bedY-50, x+dx*.84, bedY)
+				bolt(c, anchor+dx, 7)
 			}
 		}
-		oval(c, "#558FA0", x, 548, 165, 28)
-		oval(c, "#ACDEDF", x, 540, 164, 28)
-		p := pose{foot: point{x, 551}, height: 410, dir: d, tilt: .065 + .014*breath, nod: .043 * math.Cos(2.4*u), bend: .085 * (1 + breath)}
+		oval(c, "#558FA0", x, bedY+8, 165, 28)
+		oval(c, "#ACDEDF", x, bedY, 164, 28)
+		p := pose{foot: point{x, bedY + 11}, height: 410, dir: d, tilt: .065 + .014*breath, nod: .043 * math.Cos(phase*1.5), bend: .085 * (1 + breath)}
 		if f[Scoop] != nil {
+			// The curled pose rests its cheek higher than the hips.
+			oval(c, "#549CA4", x-74*d, bedY-21, 79, 29)
+			oval(c, "#FFF1C8", x-74*d, bedY-26, 77, 27)
 			sole := edge(f[Scoop+11], 20, 277, 335, 361, false, point{181, 335})
-			p = pinned(x, 546, 384+5*breath, -d, .016*breath, 181, sole.y)
-			p.nod = .018 * math.Cos(2.4*u)
+			p = pinned(x, bedY+6, 384+4*breath, -d, .008*breath-d*roll, 181, sole.y)
+			p.nod = .018 * math.Cos(phase*1.5)
 			p.paint(im, f[Scoop+11])
 		} else {
 			p.paint(im, f[7])
 		}
 		for j := 0; j < 2; j++ {
-			r := math.Mod(u+float64(j)*1.42, 2.84) / 2.84
+			r := math.Mod(u+float64(j)*1.5, 3) / 3
 			w := math.Sin(pi*r) * 16
 			a, b := x-d*(82+38*r+9*math.Sin(6*r)), 219-165*r
 			if w > 1 {
@@ -206,7 +227,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 		amplitude = .37
 	}
 	a := amplitude * math.Sin(2*pi*t/2.7)
-	x, y := 432+431*math.Sin(a), 431*math.Cos(a)
+	x, y := 432+425*math.Sin(a), 6+425*math.Cos(a)
 	width := 127.
 	if len(s.Cast) > 1 {
 		width = 205
@@ -234,7 +255,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 		if len(s.Cast) > 1 {
 			off = -108 * d
 		}
-		p := pose{foot: point{x + off, y - 5}, height: 299, dir: d, tilt: -.35 * a * d, nod: .064 * math.Cos(2*pi*t/2.7+.5*d)}
+		p := pose{foot: point{x + off, y - 5}, height: 299, dir: d, tilt: -.85 * a * d, nod: .064 * math.Cos(2*pi*t/2.7+.5*d)}
 		n := 0
 		if d*a > .3 {
 			n = 2
@@ -242,7 +263,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 			n = 1
 		}
 		if f[Scoop] != nil {
-			swingSeat(im, c, f, x+off, y, 432+off, 6, 286, d, a, math.Cos(2*pi*t/2.7))
+			swingSeat(im, c, f, x+off, y, 432+off, 6, 286, d, a, -math.Cos(2*pi*t/2.7))
 		} else {
 			p.paint(im, f[n])
 		}
