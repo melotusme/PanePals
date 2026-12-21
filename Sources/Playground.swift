@@ -31,7 +31,7 @@ final class Playground: NSImageView {
       stop()
       return
     }
-    play(controller.director.exits.draw(13..<16), actors, automated: automated)
+    play(controller.director.exits.draw(15..<18), actors, automated: automated)
   }
   static var helper: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Stage") }
   init() {
@@ -88,8 +88,11 @@ final class Playground: NSImageView {
     guard !team.isEmpty else { return }
     let labels =
       team.count == 2
-      ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫"]
-      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫"]
+      ? [
+        "一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫", "双人太极",
+        "双人八极拳",
+      ]
+      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"]
     controller.director.add(menu, team)
     let games = NSMenu()
     let entry = NSMenuItem(
@@ -133,14 +136,14 @@ final class Playground: NSImageView {
   }
   func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
     let previous = panel.frame
-    let continuing = kind >= 13 && playing
+    let continuing = kind >= 15 && playing
     if continuing {
       if let p = renderer, p.isRunning { p.terminate() }
       renderer = nil
     } else {
       stop()
     }
-    leaving = kind >= 13
+    leaving = kind >= 15
     self.automated = automated
     dock = target
     nextFollow = 0
@@ -208,13 +211,15 @@ final class Playground: NSImageView {
         else { break }
         let now = ProcessInfo.processInfo.systemUptime
         if count == 0 { start = now }
-        let delay = start + Double(count) / 24 - now
+        let delay = start + Double(count) / 30 - now
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         let keep = DispatchQueue.main.sync { () -> Bool in
           guard self.renderer === p else { return false }
           let display =
             target?.rim.vertical == true
-            ? (cg.cropping(to: CGRect(x: kind == 8 ? 432 : 0, y: 0, width: 432, height: 576)) ?? cg)
+            ? (cg.cropping(
+              to: CGRect(x: kind == Rim.left.rawValue ? 432 : 0, y: 0, width: 432, height: 576))
+              ?? cg)
             : cg
           self.image = NSImage(
             cgImage: display, size: NSSize(width: display.width, height: display.height))

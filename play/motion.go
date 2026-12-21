@@ -26,6 +26,7 @@ func beat(t, start, peak, end float64) float64 {
 type pose struct {
 	foot                                point
 	height, dir, tilt, nod, bend, plant float64
+	kick, weight, step                  float64
 	reach, scoop                        point
 }
 
@@ -54,8 +55,20 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 		for i := area.Min.X; i < area.Max.X; i++ {
 			dx := (float64(i) + .5 - p.foot.x) * r
 			x, y := (cs*dx+sn*dy)*p.dir, cs*dy-sn*dx
-			if y > 19 || y < -425 || x < -225 || x > 225 {
+			if y > 19+p.kick || y < -425 || x < -225 || x > 225 {
 				continue
+			}
+			// Reach for the pavement with the trailing foot only. The
+			// supporting foot, waist and both grips stay on the scooter.
+			if p.kick > 0 && y > -149 && x < 4 {
+				y -= p.kick * ease((-x+4)/63) * ease((y+149)/145)
+			}
+			// Shift the hips and torso over stationary feet.
+			if p.step != 0 && y > -134 {
+				x -= p.step * ease((y+134)/104) * max(-1., min(1., x/57))
+			}
+			if p.weight != 0 {
+				x -= p.weight * ease((-y-22)/140)
 			}
 			if p.bend != 0 {
 				// Fold the lower leg out as the hips drop, with zero displacement at the sole.
@@ -121,8 +134,31 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 // The two actors meet at the same inner palm. The outer feet can fan
 // out independently without pulling the hands apart.
 func duet(dst *image.RGBA, cast Cast, pivot point, height, bend, sway, open float64) {
+	enhanced := true
+	for _, f := range cast {
+		enhanced = enhanced && f[Scoop] != nil
+	}
 	for i, f := range cast {
 		d := 1. - 2*float64(i)
+		if enhanced {
+			n := Scoop + 6
+			if open > .087 {
+				n++
+			}
+			y := pivot.y - height*(.54-.115*bend)
+			x := pivot.x
+			palm := edge(f[n], 254, 94, 360, 187, true, point{313, 141})
+			anchor := palm.x - 6
+			if len(cast) == 1 {
+				anchor = 181
+			}
+			p := pinned(x, y, 1.18*height, d, open*.34+d*sway*.68, anchor, palm.y)
+			p.bend = bend * .72
+			p.foot.y -= 48 * p.bend * p.height / 416
+			p.nod = -.05*open - .33*d*sway
+			p.paint(dst, f[n])
+			continue
+		}
 		p := pose{height: height, dir: d, bend: bend, tilt: open + d*sway, nod: -.55*open - .7*d*sway}
 		hand := p.local(116, -324)
 		if len(cast) == 1 {

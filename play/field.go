@@ -46,9 +46,19 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 			helper.dir = -1
 			helper.tilt = -.093 * beat(t, 0, .52, 1.18)
 			held := helper.local(-113, -235).add(point{0, -98}.turn(roll))
+			if s.Cast[1][Scoop] != nil {
+				n = Scoop + 3
+				helper.dir = 1
+				helper.height = 304
+				held = helper.mark(275, 185).add(point{0, -98}.turn(roll))
+			}
 			sail = held.to(sail, ease((t-.48)/1.77))
 		case hop > 0:
 			n = 16
+			if s.Cast[1][Scoop] != nil {
+				n = Scoop + 6
+				helper.height = 279
+			}
 		case t >= 6.01:
 			n = 3 + int(t*3)%2
 		default:
@@ -94,20 +104,28 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	if n == 12 {
 		hand = p.wrist(95, -200)
 	}
+	if n == 13 && p.plant == 1 && s.Cast[0][Scoop] != nil {
+		n = Scoop + 9
+		p = pinned(x, 514, 314, 1, -.068*lift+.035*gust, 175, 343)
+		hand = p.mark(273, 98)
+	}
+	contact(c, point{x, 516}, 71, 10, 0, .28)
 	c.SetHexColor(ink)
 	c.SetLineWidth(2.7)
 	c.MoveTo(hand.x, hand.y)
 	c.QuadraticTo((hand.x+sail.x)/2, (hand.y+sail.y)/2+82-61*lift, sail.x, sail.y)
 	c.Stroke()
 	p.paint(im, s.Cast[0][n])
-	c.Push()
-	c.Translate(hand.x+13, hand.y)
-	c.Rotate(.4 + .16*gust)
-	bar(c, lemon, 12, 0, -14, 0, 14)
-	for _, y := range []float64{-15, 15} {
-		bar(c, teal, 5, -9, y, 9, y)
+	if n != Scoop+9 {
+		c.Push()
+		c.Translate(hand.x+13, hand.y)
+		c.Rotate(.4 + .16*gust)
+		bar(c, lemon, 12, 0, -14, 0, 14)
+		for _, y := range []float64{-15, 15} {
+			bar(c, teal, 5, -9, y, 9, y)
+		}
+		c.Pop()
 	}
-	c.Pop()
 	c.Push()
 	c.Translate(sail.x, sail.y)
 	c.Rotate(roll)
@@ -167,7 +185,27 @@ func catcher(i int, t float64, solo bool) pose {
 func bagPoint(i int, t float64, solo bool) point {
 	return catcher(i, t, solo).wrist(93, -174)
 }
-func flight(t float64, solo bool) (point, float64) {
+func tossPose(i int, t float64, solo bool) (pose, int, point) {
+	p := catcher(i, t, solo)
+	p.plant = 0
+	p.height = 356
+	p.foot.y += 12
+	p.tilt *= .48
+	p.bend *= .58
+	n := Climb + 10
+	// Launch from open hands, then step through into the high follow-through.
+	for j := 0; j < 4; j++ {
+		u := t - float64(j)*tossPeriod
+		if (solo || j%2 == i) && u > release+.055 && u < 1.04 {
+			n = Climb + 11
+			p.bend = 0
+			p.foot.y -= 14 * beat(u, .58, .76, 1.04)
+		}
+	}
+	return p, n, p.wrist(89, -214)
+}
+func flight(t float64, solo bool) (point, float64) { return trajectory(t, solo, bagPoint) }
+func trajectory(t float64, solo bool, palm func(int, float64, bool) point) (point, float64) {
 	j := min(3, int(t/tossPeriod))
 	from, to := j%2, 1-j%2
 	if solo {
@@ -176,12 +214,12 @@ func flight(t float64, solo bool) (point, float64) {
 	start := float64(j) * tossPeriod
 	r := (t - start - release) / (catchTime - release)
 	if r <= 0 {
-		return bagPoint(from, t, solo), 0
+		return palm(from, t, solo), 0
 	}
 	if r >= 1 {
-		return bagPoint(to, t, solo), 0
+		return palm(to, t, solo), 0
 	}
-	a, b := bagPoint(from, start+release, solo), bagPoint(to, start+catchTime, solo)
+	a, b := palm(from, start+release, solo), palm(to, start+catchTime, solo)
 	p := a.to(b, r)
 	peak := [...]float64{183, 225, 149, 247}[j]
 	p.y -= 4 * peak * r * (1 - r)
@@ -192,7 +230,14 @@ func flight(t float64, solo bool) (point, float64) {
 }
 func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
 	solo := len(s.Cast) == 1
-	b, angle := flight(t, solo)
+	socket := func(i int, t float64, solo bool) point {
+		if s.Cast[i][Climb] == nil {
+			return bagPoint(i, t, solo)
+		}
+		_, _, p := tossPose(i, t, solo)
+		return p
+	}
+	b, angle := trajectory(t, solo, socket)
 	shade(c, b.x, 507, 15+b.y/20)
 	for i, f := range s.Cast {
 		p := catcher(i, t, solo)
@@ -200,6 +245,10 @@ func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
 		if i == 1 && !solo && ((t > 4.31 && t < 4.93) || (t > 5.71 && t < 5.94)) {
 			n = 10
 		}
+		if f[Climb] != nil {
+			p, n, _ = tossPose(i, t, solo)
+		}
+		contact(c, point{p.foot.x, 514}, 84, 12, 0, .33)
 		p.paint(im, f[n])
 	}
 	c.Push()

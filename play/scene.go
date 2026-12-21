@@ -9,7 +9,7 @@ import (
 	"github.com/fogleman/gg"
 )
 
-const W, H, FPS = 864, 576, 24
+const W, H, FPS = 864, 576, 30
 const (
 	Swing = iota
 	Slide
@@ -19,6 +19,8 @@ const (
 	Kite
 	Bag
 	Hide
+	Taiji
+	Baji
 	PeekLeft
 	PeekRight
 	DigTop
@@ -30,7 +32,6 @@ const (
 	SceneCount
 )
 
-type Cast [][24]image.Image
 type Stage struct {
 	Cast        Cast
 	Kind        int
@@ -102,21 +103,6 @@ func shade(c *gg.Context, x, y, w float64) {
 	c.DrawEllipse(x, y, w, 14)
 	c.Fill()
 }
-func ramp(t float64) (float64, float64) {
-	t = clamp(t)
-	return 293 + 476*t, 279 + 216*(3*t*t-2*t*t*t)
-}
-func slideRail(c *gg.Context, y, width float64, col string) {
-	c.SetLineWidth(width)
-	c.SetHexColor(col)
-	c.MoveTo(202, 279+y)
-	for i := 0; i <= 80; i++ {
-		x, b := ramp(float64(i) / 80)
-		c.LineTo(x, b+y)
-	}
-	c.LineTo(789, 495+y)
-	c.Stroke()
-}
 func New(kind int, cast Cast) *Stage {
 	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
 	c := gg.NewContextForRGBA(s.back)
@@ -151,35 +137,7 @@ func New(kind int, cast Cast) *Stage {
 		grass(c, 172, 528)
 		grass(f, 747, 523)
 	case Slide:
-		shade(c, 438, 534, 390)
-		for _, x := range []float64{91, 209} {
-			bar(c, teal, 21, x+120, 274, x, 518)
-		}
-		for i := 0; i < 5; i++ {
-			y := 505 - float64(i)*48
-			x := 98 + float64(i)*24
-			bar(c, gold, 17, x, y, x+109, y)
-		}
-		bar(c, teal, 19, 327, 285, 327, 514)
-		bar(c, teal, 19, 623, 475, 623, 514)
-		bar(c, foam, 12, 197, 281, 197, 213)
-		bar(c, foam, 12, 197, 213, 294, 213)
-		bar(c, foam, 12, 294, 213, 294, 281)
-		slideRail(c, 5, 61, ink)
-		slideRail(c, 5, 54, coral)
-		slideRail(c, -6, 26, lemon)
-		slideRail(f, 20, 28, ink)
-		slideRail(f, 20, 21, coral)
-		slideRail(f, 15, 4, "#FFBA82")
-		for _, x := range []float64{217, 263, 308, 773} {
-			y := 299.
-			if x == 773 {
-				y = 515
-			}
-			bolt(f, x, y)
-		}
-		grass(c, 54, 529)
-		grass(c, 609, 531)
+		s.back, s.front = slideLayers()
 	case Bounce:
 		shade(c, 432, 538, 326)
 		for _, x := range []float64{190, 674, 310, 554} {
@@ -208,11 +166,17 @@ func clamp(t float64) float64 { return min(1, max(0, t)) }
 func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
 	switch s.Kind {
+	case Taiji:
+		return 10.8
+	case Baji:
+		return 6.4
 	case Slide:
-		return float64(len(s.Cast))*3.6 + 1.05
+		return float64(len(s.Cast))*slideTurn + 2.10
 	case Dig, Castle, DigTop:
 		return 8.5
-	case Fly, Scoot, Garden:
+	case Scoot:
+		return 3.52
+	case Fly, Garden:
 		return DepartDuration
 	case Hang:
 		return 8.1
@@ -245,6 +209,8 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.kite(im, c, t)
 	case Bag:
 		s.toss(im, c, t)
+	case Taiji, Baji:
+		s.forms(im, c, t)
 	case Hide:
 		s.hide(im, c, t)
 	case PeekLeft, PeekRight:

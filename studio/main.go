@@ -13,9 +13,17 @@ func main() {
 	if len(a) < 3 || len(a) > 4 {
 		os.Exit(2)
 	}
+	n := -1
+	if a[0] != "pair" && a[0] != "orca" {
+		var err error
+		n, err = strconv.Atoi(a[1])
+		if (a[0] != "play" && a[0] != "pin") || err != nil || n < 0 || n >= play.SceneCount {
+			os.Exit(2)
+		}
+	}
 	var cast play.Cast
 	for _, dir := range a[2:] {
-		f, err := play.Load(dir)
+		f, err := play.LoadScene(dir, n)
 		if err != nil {
 			os.Exit(3)
 		}
@@ -28,10 +36,6 @@ func main() {
 		}
 		fmt.Println(path)
 		return
-	}
-	n, err := strconv.Atoi(a[1])
-	if (a[0] != "play" && a[0] != "pin") || err != nil || n < 0 || n >= play.SceneCount {
-		os.Exit(2)
 	}
 	stage := play.New(n, cast)
 	pin := a[0] == "pin"

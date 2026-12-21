@@ -56,7 +56,12 @@ struct Pack {
     guard let dir = pack.dir else { return }
     var names = ["pet.json"]
     if pack.companion { names.append("spritesheet.webp") }
-    if includeFrames { names += (0..<24).map { "\($0).png" } }
+    if includeFrames {
+      names += (0..<24).map { "\($0).png" }
+      names += ["slide.png", "play.png", "scoot.png", "taiji.png", "baji.png"].filter {
+        file(dir, $0, limit: 12 << 20) != nil
+      }
+    }
     if fm.fileExists(atPath: dest.path) {
       guard
         names.allSatisfy({

@@ -23,7 +23,7 @@ func testCast() Cast {
 			col = color.RGBA{0, 255, 0, 255}
 		}
 		draw.Draw(im, image.Rect(8, 4, 40, 49), image.NewUniform(col), image.Point{}, draw.Src)
-		for j := range c[i] {
+		for j := 0; j < 24; j++ {
 			c[i][j] = im
 		}
 	}
@@ -203,9 +203,9 @@ func TestSnapAndShuffle(t *testing.T) {
 	prev := -1
 	for i := 0; i < 20; i++ {
 		seen := map[int]bool{}
-		for j := 0; j < 8; j++ {
-			k := deck.Draw(0, 8)
-			if seen[k] || prev == k || k < 0 || k >= 8 {
+		for j := 0; j < PeekLeft; j++ {
+			k := deck.Draw(0, PeekLeft)
+			if seen[k] || prev == k || k < 0 || k >= PeekLeft {
 				t.Fatal(k)
 			}
 			prev = k

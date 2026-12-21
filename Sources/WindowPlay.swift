@@ -2,11 +2,11 @@ import Cocoa
 
 // IDs match the stage renderer. Window geometry is kept in memory only.
 enum Rim: Int, CaseIterable {
-  case left = 8
+  case left = 10
   case right, dig, nap, hanging
   var vertical: Bool { self == .left || self == .right }
   var label: String {
-    ["左侧探头", "右侧探头", "上沿挖宝", "上沿睡觉", "下沿荡秋千"][rawValue - 8]
+    ["左侧探头", "右侧探头", "上沿挖宝", "上沿睡觉", "下沿荡秋千"][rawValue - Rim.left.rawValue]
   }
   func frame(_ r: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat) -> CGRect? {
     let free: CGFloat
@@ -173,7 +173,7 @@ final class Director {
   func random(_ team: [Pet], auto: Bool) {
     guard let pet = team.first else { return }
     if mode == 4 || Int.random(in: 0..<3) == 0 {
-      let first = Rim(rawValue: edges.draw(8..<13))!
+      let first = Rim(rawValue: edges.draw(Rim.left.rawValue..<(Rim.hanging.rawValue + 1)))!
       if let anchor = DockTarget.find(
         pet, rims: [first] + Rim.allCases.filter { $0 != first }.shuffled())
       {
@@ -181,7 +181,7 @@ final class Director {
         return
       }
     }
-    controller.playground.play(scenes.draw(0..<8), team, automated: auto)
+    controller.playground.play(scenes.draw(0..<Rim.left.rawValue), team, automated: auto)
   }
   func dropped(_ pet: Pet, at point: NSPoint) {
     schedule()

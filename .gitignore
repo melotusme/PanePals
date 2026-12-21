@@ -18,3 +18,6 @@
 !/studio/
 !/studio/*.go
 !/THIRD_PARTY.md
+
+!/play/track.png
+!/play/rail.png

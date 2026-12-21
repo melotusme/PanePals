@@ -18,8 +18,9 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-func Load(dir string) (set [24]image.Image, err error) {
-	for n := range set {
+func Load(dir string) (Frames, error) { return LoadScene(dir, -1) }
+func LoadScene(dir string, kind int) (set Frames, err error) {
+	for n := 0; n < 24; n++ {
 		path := filepath.Join(dir, strconv.Itoa(n)+".png")
 		info, e := os.Lstat(path)
 		if e != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
@@ -38,6 +39,7 @@ func Load(dir string) (set [24]image.Image, err error) {
 			return set, e
 		}
 	}
+	set.loadExtras(dir, kind)
 	return set, nil
 }
 
@@ -77,6 +79,11 @@ func (cast Cast) cell(cell *image.RGBA, row, col, n int, seq []int) {
 		case 8:
 			p.nod = .066 * math.Sin(2*a)
 			p.tilt = .03 * math.Sin(a)
+		}
+		if row == 4 && cast[0][Climb] != nil && cast[0][Scoop] != nil {
+			n = [...]int{Climb + 8, Scoop + 6, Scoop + 7, Scoop + 6, Climb + 8}[col]
+			p.height = 384
+			p.bend *= .48
 		}
 		p.paint(cell, cast[0][n])
 		return

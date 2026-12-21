@@ -129,10 +129,33 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			p.dir = -d
 			p.tilt = .07 * math.Sin(5*t+float64(i))
 		}
+		hand := p.local(66+p.scoop.x, -64+p.scoop.y)
+		if f[Scoop] != nil {
+			n = Scoop + 1
+			if plunge > .36 {
+				n = Scoop
+			}
+			if t > 6.98+float64(i)*.13 {
+				n = Scoop + 2
+			}
+			if t > 7.42+float64(i)*.13 {
+				n = Scoop + 3
+			}
+			p = pinned(center-214*d, 469, 355, d, lean*.47, 174, 339)
+			p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
+			p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
+			hand = p.mark(225+p.scoop.x, 269+p.scoop.y)
+			if n == Scoop {
+				hand = p.mark(209, 315)
+			}
+			contact(c, point{p.foot.x, 472}, 87, 11, 0, .31)
+		}
 		p.paint(im, f[n])
 		if finish < 1 {
-			hand := p.local(66+p.scoop.x, -64+p.scoop.y)
 			angle := .23 + .39*plunge - .94*lift + .44*tip + .97*finish
+			if n == Scoop {
+				angle = .29 + .083*plunge
+			}
 			col := []string{coral, teal}[i]
 			c.Push()
 			c.Translate(hand.x, hand.y)

@@ -19,20 +19,6 @@ func cloud(c *gg.Context, x, y float64) {
 		}
 	}
 }
-func scooter(c *gg.Context, x, y, wheel float64, col string) {
-	for _, off := range []float64{-76, 79} {
-		dot(c, ink, x+off, y, 28)
-		dot(c, lemon, x+off, y, 21)
-		for j := 0; j < 3; j++ {
-			a := wheel + 2*pi*float64(j)/3
-			line(c, coral, 4, x+off, y, x+off+18*math.Cos(a), y+18*math.Sin(a))
-		}
-		bolt(c, x+off, y)
-	}
-	bar(c, col, 11, x-76, y-18, x+72, y-18)
-	bar(c, col, 9, x+79, y-9, x+58, y-154)
-	bar(c, lemon, 9, x+36, y-154, x+79, y-154)
-}
 func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 	for i, f := range s.Cast {
 		d := 1. - 2*float64(i)
@@ -50,28 +36,22 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 			p.bend = .75 * settle
 			p.tilt = -.13 * math.Sin(2*pi*lift)
 			cloud(c, p.foot.x, p.foot.y+39)
-			p.paint(im, f[16])
+			n := 16
+			if f[Climb] != nil && u < .51 {
+				n = Climb + 8
+				p.height = 342
+				p.bend *= .45
+			} else if f[Scoop] != nil && u >= .51 {
+				n = Scoop + 6
+				p.height = 340
+			}
+			p.paint(im, f[n])
 			for j := 0; j < 6; j++ {
 				v := float64(j)
 				star(c, p.foot.x+107*math.Cos(v*4), p.foot.y+59+42*v, 15*math.Sin(pi*lift), gold)
 			}
 		case Scoot:
-			// Depart in front-to-back order so the scooters cannot collide.
-			u = t - .32*float64(len(s.Cast)-1-i)
-			drive := ease((u - .39) / 1.91)
-			push := beat(u, 0, .32, .6) + beat(u, .74, .91, 1.12)
-			x += 903*drive - 17*push
-			y := 490 + 3*math.Sin(14*drive)
-			scooter(c, x, y, 903*drive/28, []string{teal, coral}[i])
-			p.foot = point{x, y - 21}
-			p.dir = 1
-			p.tilt = .054 + .084*push
-			p.bend = .22 * push
-			n := 13
-			if push > .55 {
-				n = 10
-			}
-			p.paint(im, f[n])
+			s.ride(im, c, f, i, t, x)
 		case Garden:
 			dip := ease((u - .46) / 1.19)
 			p.foot.y += 354*dip - 25*beat(u, 0, .39, .77)
@@ -79,6 +59,9 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 			n := 3 + int(4*t)%2
 			if dip > .12 {
 				n = 20
+				if f[Scoop] != nil {
+					n = Scoop + 10
+				}
 			}
 			if dip > .61 {
 				n = 19

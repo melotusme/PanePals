@@ -86,7 +86,7 @@ type pet struct {
 }
 
 var pets []*pet
-var frames [][24]image.Image
+var frames play.Cast
 var area rect
 var preset int
 
@@ -637,10 +637,10 @@ func (p *pet) menu() {
 	}
 	actors := p.participants()
 	title := "游乐场 · 单人"
-	labels := [play.PeekLeft]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫"}
+	labels := [play.PeekLeft]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"}
 	if len(actors) == 2 {
 		title = "游乐场 · 双人"
-		labels = [play.PeekLeft]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫"}
+		labels = [play.PeekLeft]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫", "双人太极", "双人八极拳"}
 	}
 	games := u("CreatePopupMenu")
 	for i, v := range labels {
@@ -709,7 +709,7 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 	switch cmd {
 	case 0:
 		return
-	case 20, 21, 22, 23, 24, 25, 26, 27:
+	case 20, 21, 22, 23, 24, 25, 26, 27, 28, 29:
 		begin(actors, int(cmd)-20, nil, false)
 	case 60:
 		options.SnapOff = !options.SnapOff
@@ -1031,8 +1031,8 @@ func loadPacks() {
 }
 
 func loadFrames(id, name string, builtin bool) {
-	var set [24]image.Image
-	for i := range set {
+	var set play.Frames
+	for i := 0; i < 24; i++ {
 		file := fmt.Sprintf("%d.png", i)
 		var b []byte
 		var err error
@@ -1052,6 +1052,9 @@ func loadFrames(id, name string, builtin bool) {
 		if err != nil {
 			return
 		}
+	}
+	if !builtin {
+		set.LoadExtras(filepath.Join(packsRoot, id))
 	}
 	frames = append(frames, set)
 	names = append(names, id)

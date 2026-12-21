@@ -94,6 +94,11 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 		default:
 			n = 19
 		}
+		if n == 20 && f[Scoop] != nil {
+			n = Scoop + 10
+			p.tilt = .04 * pop
+			p.foot.y += 23
+		}
 		// Clip the crouched body behind its own flower bed.
 		p.paint(im.SubImage(image.Rect(0, 0, W, 506)).(*image.RGBA), f[n])
 		hedge(c, t+float64(i), base, 514, 1+.14*duck)
@@ -128,6 +133,13 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 		if u > 5 && reach > .63 {
 			n = 2
 		}
+		if f[Scoop] != nil {
+			n = Scoop + 10
+			p.dir = d
+			p.tilt = .043 * reach
+			p.foot.x = 432 - d*432 + d*height*(-.46+.51*reach)
+			p.bend = .15 * math.Sin(pi*reach)
+		}
 		p.paint(im, f[n])
 	}
 }
@@ -144,7 +156,14 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 		oval(c, "#558FA0", x, 548, 165, 28)
 		oval(c, "#ACDEDF", x, 540, 164, 28)
 		p := pose{foot: point{x, 551}, height: 410, dir: d, tilt: .065 + .014*breath, nod: .043 * math.Cos(2.4*u), bend: .085 * (1 + breath)}
-		p.paint(im, f[7])
+		if f[Scoop] != nil {
+			sole := edge(f[Scoop+11], 20, 277, 335, 361, false, point{181, 335})
+			p = pinned(x, 541, 384+5*breath, -d, .016*breath, 181, sole.y)
+			p.nod = .018 * math.Cos(2.4*u)
+			p.paint(im, f[Scoop+11])
+		} else {
+			p.paint(im, f[7])
+		}
 		for j := 0; j < 2; j++ {
 			r := math.Mod(u+float64(j)*1.42, 2.84) / 2.84
 			w := math.Sin(pi*r) * 16
@@ -158,7 +177,7 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
-	a := .52 * math.Sin(2*pi*t/2.7)
+	a := .48 * math.Sin(2*pi*t/2.7)
 	x, y := 432+431*math.Sin(a), 431*math.Cos(a)
 	width := 127.
 	if len(s.Cast) > 1 {
@@ -166,7 +185,9 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 	}
 	for _, d := range []float64{-1, 1} {
 		u := width * d
-		bar(c, lemon, 7, 432+u, 3, x+u, y)
+		if s.Cast[0][Scoop] == nil || (len(s.Cast) > 1 && s.Cast[1][Scoop] == nil) {
+			bar(c, lemon, 7, 432+u, 3, x+u, y)
+		}
 		bar(c, coral, 11, 412+u, 4, 452+u, 4)
 		bolt(c, 432+u, 6)
 	}
@@ -176,7 +197,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 		d := 1. - 2*float64(i)
 		off := 0.
 		if len(s.Cast) > 1 {
-			off = -97 * d
+			off = -108 * d
 		}
 		p := pose{foot: point{x + off, y - 5}, height: 299, dir: d, tilt: -.35 * a * d, nod: .064 * math.Cos(2*pi*t/2.7+.5*d)}
 		n := 0
@@ -185,6 +206,10 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 		} else if d*a < -.5 {
 			n = 1
 		}
-		p.paint(im, f[n])
+		if f[Scoop] != nil {
+			swingSeat(im, c, f, x+off, y, 432+off, 3, 286, d, a, math.Cos(2*pi*t/2.7))
+		} else {
+			p.paint(im, f[n])
+		}
 	}
 }
