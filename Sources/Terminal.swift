@@ -1,6 +1,38 @@
 import Cocoa
 
 private typealias Map = [String: Any]
+// Only presentation uses these preferences. Never change the routing or deduplication keys.
+struct AlertDisplay {
+  static let layersKey = "showTerminalLayers"
+  var showLayers = false
+  var hideProject = false
+
+  static var current: AlertDisplay {
+    AlertDisplay(
+      showLayers: prefs.bool(forKey: layersKey),
+      hideProject: prefs.bool(forKey: "hideCLIProject"))
+  }
+
+  func name(_ source: String) -> String {
+    if showLayers { return source }
+    switch source {
+    case "Rex": return "终端窗口"
+    case "Herdr": return "终端面板"
+    default: return source
+    }
+  }
+
+  func failure(_ text: String) -> String {
+    guard !showLayers else { return text }
+    return text.replacingOccurrences(of: "承载 Herdr 的 Rex 分屏", with: "原终端分屏")
+      .replacingOccurrences(
+        of: " ?Herdr ?", with: "", options: [.regularExpression, .caseInsensitive]
+      )
+      .replacingOccurrences(
+        of: " ?Rex ?", with: "终端", options: [.regularExpression, .caseInsensitive])
+  }
+}
+
 struct Signal {
   let source: String, target: String
   var state: String
@@ -29,13 +61,24 @@ struct Signal {
     if let pane = herdrPane?.defaultPane { result.insert("Herdr." + pane) }
     return result
   }
-  func heading(hideProject: Bool) -> String {
-    if !isClaude { return source + " · " + (target.isEmpty ? "测试提醒" : "打开会话 ↗") }
+  func heading(_ display: AlertDisplay, retry: Bool = false) -> String {
+    if !isClaude {
+      let action = retry ? "点击重试" : (target.isEmpty ? "测试提醒" : "打开会话 ↗")
+      return display.name(source) + " · " + action
+    }
     let suffix = String(target.suffix(4)).uppercased() + " ↗"
     if source == ClaudeSource.gui { return source + " · " + suffix }
     let host =
       nested ? (rexBlock == nil ? "Herdr" : "Rex › Herdr") : (rexBlock == nil ? nil : "Rex")
-    return [host == nil ? source : "Claude", host, hideProject ? nil : project, suffix]
+    let label = display.showLayers && host == nil ? source : "Claude"
+    var visibleProject = display.hideProject ? nil : project
+    if !display.showLayers, let name = visibleProject,
+      name.range(of: #"(?i)(?<![a-z0-9])(rex|herdr)(?![a-z0-9])"#, options: .regularExpression)
+        != nil
+    {
+      visibleProject = nil
+    }
+    return [label, display.showLayers ? host : nil, visibleProject, suffix]
       .compactMap { $0 }.joined(separator: " · ")
   }
   var isClaude: Bool { source == ClaudeSource.cli || source == ClaudeSource.gui }
@@ -163,6 +206,22 @@ final class Bubble: NSView {
     addSubview(jump)
   }
   required init?(coder: NSCoder) { fatalError() }
+  private var failure: String?
+  func refreshDisplay(_ event: Signal) {
+    let display = AlertDisplay.current
+    title.stringValue = event.heading(display, retry: failure != nil)
+    title.toolTip = title.stringValue
+    if let failure { line.stringValue = display.failure(failure) }
+  }
+  func showFailure(_ text: String, for event: Signal) {
+    failure = text
+    refreshDisplay(event)
+  }
+  func opening(_ event: Signal) {
+    failure = nil
+    refreshDisplay(event)
+    line.stringValue = "正在打开会话…"
+  }
   func update(_ event: Signal) {
     let ok = event.state == "done" || event.state == "notice"
     layer?.backgroundColor =
@@ -173,8 +232,8 @@ final class Bubble: NSView {
       ok
       ? NSColor(srgbRed: 0.07, green: 0.38, blue: 0.29, alpha: 1)
       : NSColor(srgbRed: 0.61, green: 0.28, blue: 0.08, alpha: 1)
-    title.stringValue = event.heading(hideProject: prefs.bool(forKey: "hideCLIProject"))
-    title.toolTip = title.stringValue
+    failure = nil
+    refreshDisplay(event)
     line.stringValue = event.message
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -423,7 +482,7 @@ final class TerminalAlerts {
   private func focus(_ e: Signal) {
     guard !e.target.isEmpty, !busy else { return }
     busy = true
-    if current?.token == e.token { bubble.line.stringValue = "正在打开会话…" }
+    if current?.token == e.token { bubble.opening(e) }
     let owner = e.source == ClaudeSource.cli ? "Rex" : e.source
     let apps = NSWorkspace.shared.runningApplications.filter { $0.localizedName == owner }
     if e.source == "Rex" || (e.source == ClaudeSource.cli && e.rexBlock != nil) {
@@ -448,13 +507,12 @@ final class TerminalAlerts {
         }
         if self.current?.token == e.token {
           if let failure {
-            self.bubble.line.stringValue = failure
-            if !e.isClaude { self.bubble.title.stringValue = e.source + " · 点击重试" }
+            self.bubble.showFailure(failure, for: e)
           } else {
             self.dismiss()
           }
         } else if let failure, self.current == nil {
-          alert("未能跳转", failure)
+          alert("未能跳转", AlertDisplay.current.failure(failure))
         }
       }
     }
@@ -476,11 +534,17 @@ final class TerminalAlerts {
           }
         })
     }
-    let hidden = prefs.bool(forKey: "hideCLIProject")
+    let display = AlertDisplay.current
+    menu.addItem(
+      Item("显示终端层级", display.showLayers) {
+        prefs.set(!display.showLayers, forKey: AlertDisplay.layersKey)
+        if let event = self.current { self.bubble.refreshDisplay(event) }
+      })
+    let hidden = display.hideProject
     menu.addItem(
       Item("Claude CLI 提醒显示项目名", !hidden) {
         prefs.set(!hidden, forKey: "hideCLIProject")
-        if let event = self.current { self.bubble.update(event) }
+        if let event = self.current { self.bubble.refreshDisplay(event) }
       })
     for source in ["Rex", "Herdr"] {
       let key = source.lowercased() + "Alerts"
@@ -490,7 +554,7 @@ final class TerminalAlerts {
         ? rex?.isRunning == true
         : fm.fileExists(atPath: home.appendingPathComponent(".config/herdr/herdr.sock").path)
       menu.addItem(
-        Item(source + " 桌宠提醒" + (enabled && !active ? "（等待连接）" : ""), enabled) {
+        Item(display.name(source) + " 桌宠提醒" + (enabled && !active ? "（等待连接）" : ""), enabled) {
           prefs.set(!enabled, forKey: key)
           if enabled {
             self.pending.removeAll { $0.source == source }
@@ -513,7 +577,11 @@ final class TerminalAlerts {
           self.dismiss()
         })
     }
-    if let e = last { menu.addItem(Item("返回最近的 " + e.source + " 面板") { self.focus(e) }) }
+    if let e = last {
+      let title =
+        !display.showLayers && !e.isClaude ? "返回最近的会话" : "返回最近的 " + display.name(e.source) + " 面板"
+      menu.addItem(Item(title) { self.focus(e) })
+    }
   }
 }
 

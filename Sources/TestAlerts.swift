@@ -153,11 +153,34 @@ func testNested() {
   var e = Signal(
     source: ClaudeSource.cli, target: "first-abcd", state: "done",
     rexBlock: "block:outer", project: "example")
-  precondition(e.heading(hideProject: false) == "Claude · Rex · example · ABCD ↗")
+  let minimal = AlertDisplay()
+  let detailed = AlertDisplay(showLayers: true)
+  precondition(e.heading(minimal) == "Claude · example · ABCD ↗")
+  precondition(e.heading(detailed) == "Claude · Rex · example · ABCD ↗")
   e.nested = true
   e.herdrPane = NestedPane(session: "default", pane: "w2:p3")
-  precondition(e.heading(hideProject: false) == "Claude · Rex › Herdr · example · ABCD ↗")
-  precondition(!e.heading(hideProject: true).contains("example"))
+  precondition(e.heading(minimal) == "Claude · example · ABCD ↗")
+  precondition(e.heading(detailed) == "Claude · Rex › Herdr · example · ABCD ↗")
+  precondition(e.heading(AlertDisplay(hideProject: true)) == "Claude · ABCD ↗")
+  precondition(
+    e.heading(AlertDisplay(showLayers: true, hideProject: true)) == "Claude · Rex › Herdr · ABCD ↗")
+  var privateName = e
+  for name in ["REX", "tools-herdr", "Herdr_demo"] {
+    privateName.project = name
+    precondition(privateName.heading(minimal) == "Claude · ABCD ↗")
+  }
+  for source in ["Rex", "Herdr"] {
+    let event = Signal(source: source, target: "pane", state: "blocked")
+    precondition(!event.heading(minimal).contains(source))
+    precondition(!event.heading(minimal, retry: true).contains(source))
+    precondition(event.heading(detailed).contains(source))
+    for text in ["未找到承载 Herdr 的 Rex 分屏", "请打开 Rex 后点击重试", "原 Herdr 会话已结束"] {
+      precondition(!minimal.failure(text).contains(source))
+      precondition(detailed.failure(text) == text)
+    }
+  }
+  let gui = Signal(source: ClaudeSource.gui, target: "local_abcd", state: "done")
+  precondition(gui.heading(minimal) == "Claude Magpie · ABCD ↗")
   precondition(e.aliases == ["Herdr.w2:p3", "Rex.block:outer"])
   e.herdrPane = NestedPane(session: "lab", pane: "w2:p3")
   precondition(e.aliases == ["Rex.block:outer"])

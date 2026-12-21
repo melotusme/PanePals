@@ -45,6 +45,9 @@ def toggle_login():
         START.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ENTRY, START)
 
+def terminal_name():
+    return "Herdr" if settings.get("showTerminalLayers") is True else "终端面板"
+
 class Pet:
     def __init__(self, app, i):
         self.index=i
@@ -161,7 +164,8 @@ class Pet:
         item("打开形象目录（重启载入）", lambda:subprocess.Popen(["xdg-open",str(BASE/"Packs")]))
         item(("✓ " if settings.get("auto",True) else "")+"后台自动更新 · "+VERSION,self.app.toggle_updates)
         item("回到右下角",self.app.reset)
-        item(("✓ " if settings.get("herdr",False) else "")+"Herdr 桌宠提醒",self.app.toggle)
+        item(("✓ " if settings.get("showTerminalLayers") is True else "")+"显示终端层级",self.app.toggle_layers)
+        item(("✓ " if settings.get("herdr",False) else "")+terminal_name()+" 桌宠提醒",self.app.toggle)
         item(("✓ " if START.exists() else "")+"登录时启动",toggle_login)
         item("退出PanePals",self.app.quit)
         self.pop.set_child(box)
@@ -214,6 +218,15 @@ class Desktop(Gtk.Application):
         save()
         self.toast.set_visible(False)
 
+    def toggle_layers(self):
+        settings["showTerminalLayers"]=settings.get("showTerminalLayers") is not True
+        save()
+        if hasattr(self,"notice_status"):self.refresh_notice()
+
+    def refresh_notice(self):
+        message="做好啦，来看看吧  ↗" if self.notice_status=="done" else "等你来确认一下  ↗"
+        self.button.set_label(terminal_name()+" · "+message)
+
     def jump(self,*args):
         self.toast.set_visible(False)
         subprocess.Popen(["herdr","agent","focus",self.pane],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -223,7 +236,8 @@ class Desktop(Gtk.Application):
         pet=self.pets[1] if len(self.pets)>1 and self.pets[1].window.get_visible() else self.pets[0]
         if not pet.sleeping:pet.action(4 if status=="done" else 0)
         self.pane=pane
-        self.button.set_label("Herdr · "+("做好啦，来看看吧  ↗" if status=="done" else "等你来确认一下  ↗"))
+        self.notice_status=status
+        self.refresh_notice()
         Layer.set_margin(self.toast,Layer.Edge.RIGHT,max(0,pet.pos[0]-30))
         Layer.set_margin(self.toast,Layer.Edge.BOTTOM,pet.pos[1]+175)
         self.toast.present()
