@@ -213,3 +213,42 @@ func TestSnapAndShuffle(t *testing.T) {
 		}
 	}
 }
+
+// The blue mark on the right of the source sprite represents its nose.
+// It must be closer to the host than the red mark on either rim.
+func TestPeekFacesWindow(t *testing.T) {
+	sprite := image.NewRGBA(image.Rect(0, 0, 384, 416))
+	draw.Draw(sprite, image.Rect(145, 95, 165, 115), image.NewUniform(color.RGBA{255, 0, 0, 255}), image.Point{}, draw.Src)
+	draw.Draw(sprite, image.Rect(219, 95, 239, 115), image.NewUniform(color.RGBA{0, 0, 255, 255}), image.Point{}, draw.Src)
+	var f Frames
+	for i := 0; i < 24; i++ {
+		f[i] = sprite
+	}
+	for _, extended := range []bool{false, true} {
+		if extended {
+			f[Scoop], f[Scoop+10] = sprite, sprite
+		}
+		for _, kind := range []int{PeekLeft, PeekRight} {
+			for _, peak := range []float64{1.03, 3.23, 6.32} {
+				im := image.NewRGBA(image.Rect(0, 0, W, H))
+				(&Stage{Kind: kind, Cast: Cast{f}}).peek(im, peak)
+				back, nose := W, W
+				for i := 0; i < len(im.Pix); i += 4 {
+					x := i / 4 % W
+					if kind == PeekLeft {
+						x = W - 1 - x
+					}
+					if im.Pix[i] > 128 {
+						back = min(back, x)
+					}
+					if im.Pix[i+2] > 128 {
+						nose = min(nose, x)
+					}
+				}
+				if nose >= back || back >= W/2 {
+					t.Fatalf("extended=%v rim=%d peak=%g distances nose=%d back=%d", extended, kind, peak, nose, back)
+				}
+			}
+		}
+	}
+}

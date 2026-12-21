@@ -109,9 +109,10 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 // The canvas ends exactly at the window edge. Sliding a character out of
 // the canvas occludes it without painting anything over the host window.
 func (s *Stage) peek(im *image.RGBA, t float64) {
-	d := 1.
+	// Outward controls emergence. Both sprite sets face back toward the window.
+	outward, edgeX := 1., 0.
 	if s.Kind == PeekLeft {
-		d = -1
+		outward, edgeX = -1, W
 	}
 	for i, f := range s.Cast {
 		u := math.Mod(t+float64(i)*3.57, 8)
@@ -121,8 +122,8 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 			height = 291
 			base = 276 + float64(i)*289
 		}
-		x := 432 - d*432 + d*height*(-.365+.55*reach)
-		p := pose{foot: point{x, base - 13*reach}, height: height, dir: -d, tilt: -.29 * reach, nod: .11 * math.Sin(3*u)}
+		x := edgeX + outward*height*(-.365+.55*reach)
+		p := pose{foot: point{x, base - 13*reach}, height: height, dir: -outward, tilt: -.29 * reach, nod: .11 * math.Sin(3*u)}
 		n := 19
 		if reach > .15 {
 			n = 20
@@ -135,9 +136,10 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 		}
 		if f[Scoop] != nil {
 			n = Scoop + 10
-			p.dir = d
-			p.tilt = .043 * reach
-			p.foot.x = 432 - d*432 + d*height*(-.46+.51*reach)
+			// The leaning pose leads with its face. Clear the edge even
+			// on the short first peek, keeping the feet closer to the rim.
+			p.tilt = -.08 * reach
+			p.foot.x = edgeX + outward*height*(-.38+.64*ease(reach/.75)+.025*reach)
 			p.bend = .15 * math.Sin(pi*reach)
 		}
 		p.paint(im, f[n])
