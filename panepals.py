@@ -151,22 +151,32 @@ class Pet:
 
     def menu(self,*args):
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
+        def section(name):
+            group=Gtk.Expander(label=name)
+            child=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
+            group.set_child(child)
+            box.append(group)
+            return child
+        target=section("日常动作")
         def item(title,fn):
             b=Gtk.Button(label=title)
             b.add_css_class("flat")
             b.connect("clicked",lambda *_:(self.pop.popdown(),fn()))
-            box.append(b)
+            target.append(b)
         for i,label in enumerate(["挥挥手","打招呼","送颗心","睡一会儿","跳一跳","画给你看","捉迷藏","向右走几步"]):
             item(label,lambda i=i:self.action(i))
+        target=section("角色与形象")
         for other in self.app.pets:
             if other is not self:
                 item(("隐藏" if other.window.get_visible() else "显示")+other.name,lambda other=other:other.window.set_visible(not other.window.get_visible()))
         item("打开形象目录（重启载入）", lambda:subprocess.Popen(["xdg-open",str(BASE/"Packs")]))
+        target=section("设置与提醒")
         item(("✓ " if settings.get("auto",True) else "")+"后台自动更新 · "+VERSION,self.app.toggle_updates)
         item("回到右下角",self.app.reset)
         item(("✓ " if settings.get("showTerminalLayers") is True else "")+"显示终端层级",self.app.toggle_layers)
         item(("✓ " if settings.get("herdr",False) else "")+terminal_name()+" 桌宠提醒",self.app.toggle)
         item(("✓ " if START.exists() else "")+"登录时启动",toggle_login)
+        target=box
         item("退出PanePals",self.app.quit)
         self.pop.set_child(box)
         self.pop.popup()

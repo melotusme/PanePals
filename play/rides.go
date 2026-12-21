@@ -32,14 +32,21 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 			n = 9 + int(12*(math.Abs(turn)-.48))%6
 			p.plant = 0
 		}
+		if s.Cast[1][Climb] != nil && math.Abs(turn) >= .48 {
+			bar(c, teal, 8, x-119, y, x-119, y-20)
+			bolt(c, x-119, y-20)
+		}
 		if s.Cast[1][Climb] != nil && math.Abs(turn) < .48 {
 			n = Climb + 9
 			p = pinned(128+17*approach, 525, 277, 1, .018+.055*push, 171, 344)
 			p.bend = .33*load + .08*approach
 			p.reach = point{12 * push, -10 * reach}
 			palm := p.wrist(104, -213)
-			p.foot.x += (x - 99 - palm.x) * contact
-			p.reach.y += (y - 28 - palm.y) * 416 / p.height * contact
+			p.foot.x += (x - 119 - palm.x) * contact
+			// A short handhold lifts the contact to the helper’s palms.
+			gripY := mix(y-20, palm.y, contact)
+			bar(c, teal, 8, x-119, y, x-119, gripY)
+			bolt(c, x-119, gripY)
 		}
 		p.paint(im, s.Cast[1][n])
 		star(c, x-144, y-33, 15*push, gold)

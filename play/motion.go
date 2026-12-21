@@ -26,7 +26,7 @@ func beat(t, start, peak, end float64) float64 {
 type pose struct {
 	foot                                point
 	height, dir, tilt, nod, bend, plant float64
-	kick                                float64
+	kick, shin                          float64
 	reach, scoop                        point
 }
 
@@ -72,6 +72,7 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 	r := 416 / p.height
 	sn, cs := math.Sincos(p.tilt * p.dir)
 	ns, nc := math.Sincos(p.nod)
+
 	area := image.Rect(int(p.foot.x-.8*p.height), int(p.foot.y-1.13*p.height), int(p.foot.x+.8*p.height)+1, int(p.foot.y+.2*p.height)+1).Intersect(dst.Bounds())
 	for j := area.Min.Y; j < area.Max.Y; j++ {
 		dy := (float64(j) + .5 - p.foot.y) * r
@@ -80,6 +81,22 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 			x, y := (cs*dx+sn*dy)*p.dir, cs*dy-sn*dx
 			if y > 19+p.kick || y < -425 || x < -225 || x > 225 {
 				continue
+			}
+			// The climbing atlas separates the raised shoe from the support
+			// leg. Rotate the shin about the knee, blending into the thigh.
+			if p.shin != 0 && x > 3 && y > -185 {
+				dx, dy := x-42, y+127
+				// Preserve the upper thigh and the support leg by tapering
+				// the angular displacement to zero on either side of the shin.
+				a := math.Atan2(dy, dx)
+				if a > -.6 && a < 2.05 {
+					r := math.Hypot(dx, dy)
+					v := pi/2 - p.shin
+					w := min(clamp((a+.6)/(v+.6)), clamp((2.05-a)/(2.05-v)))
+					a += p.shin * w * ease(r/32) * ease((102-r)/24)
+					y, x = math.Sincos(a)
+					x, y = 42+x*r, -127+y*r
+				}
 			}
 			// Reach for the pavement with the trailing foot only. The
 			// supporting foot, waist and both grips stay on the scooter.
@@ -169,8 +186,12 @@ func duet(dst *image.RGBA, cast Cast, pivot point, height, bend, sway, open floa
 				anchor = 181
 			}
 			p := pinned(x, y, 1.18*height, d, open*.34+d*sway*.68, anchor, palm.y)
-			p.bend = bend * .72
+			p.bend = min(.24, bend*.4)
 			p.foot.y -= 48 * p.bend * p.height / 416
+			if bend > 0 {
+				sole := edge(f[n], 30, 228, 333, 361, false, point{181, 334})
+				p.foot.y += bend * (pivot.y - p.mark(sole.x, sole.y).y)
+			}
 			p.nod = -.05*open - .33*d*sway
 			p.paint(dst, f[n])
 			continue

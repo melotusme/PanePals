@@ -111,7 +111,7 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 func (s *Stage) peek(im *image.RGBA, t float64) {
 	// Outward controls emergence. Both sprite sets face back toward the window.
 	outward, edgeX := 1., 0.
-	if s.Kind == PeekLeft {
+	if s.Kind == PeekLeft || s.Kind == InsideRight {
 		outward, edgeX = -1, W
 	}
 	for i, f := range s.Cast {
@@ -142,6 +142,15 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 			p.foot.x = edgeX + outward*height*(-.38+.64*ease(reach/.75)+.025*reach)
 			p.bend = .15 * math.Sin(pi*reach)
 		}
+		if s.Kind == InsideLeft || s.Kind == InsideRight {
+			p.dir = outward
+			p.tilt = .06 * reach
+			p.foot.x = edgeX + outward*height*(-.46+.54*ease(reach/.78)+.065*reach)
+			if f[Scoop] == nil {
+				p.tilt = .25 * reach
+				p.foot.x = edgeX + outward*height*(-.36+.49*ease(reach/.82)+.06*reach)
+			}
+		}
 		p.paint(im, f[n])
 	}
 }
@@ -155,12 +164,18 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		u := t + .47*float64(i)
 		breath := math.Sin(2.4 * u)
+		if s.Kind == Hammock {
+			for _, dx := range []float64{-154, 154} {
+				bar(c, lemon, 5, x+dx, 5, x+dx, 540)
+				bolt(c, x+dx, 7)
+			}
+		}
 		oval(c, "#558FA0", x, 548, 165, 28)
 		oval(c, "#ACDEDF", x, 540, 164, 28)
 		p := pose{foot: point{x, 551}, height: 410, dir: d, tilt: .065 + .014*breath, nod: .043 * math.Cos(2.4*u), bend: .085 * (1 + breath)}
 		if f[Scoop] != nil {
 			sole := edge(f[Scoop+11], 20, 277, 335, 361, false, point{181, 335})
-			p = pinned(x, 541, 384+5*breath, -d, .016*breath, 181, sole.y)
+			p = pinned(x, 546, 384+5*breath, -d, .016*breath, 181, sole.y)
 			p.nod = .018 * math.Cos(2.4*u)
 			p.paint(im, f[Scoop+11])
 		} else {
@@ -169,7 +184,7 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 		for j := 0; j < 2; j++ {
 			r := math.Mod(u+float64(j)*1.42, 2.84) / 2.84
 			w := math.Sin(pi*r) * 16
-			a, b := x-d*(96+66*r+12*math.Sin(6*r)), 219-165*r
+			a, b := x-d*(82+38*r+9*math.Sin(6*r)), 219-165*r
 			if w > 1 {
 				line(c, teal, w*.35, a-w, b-w, a+w, b-w)
 				line(c, teal, w*.35, a+w, b-w, a-w, b+w)
@@ -179,19 +194,37 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
-	a := .48 * math.Sin(2*pi*t/2.7)
+	if s.Kind == SwingStand {
+		for _, x := range []float64{22, W - 22} {
+			bar(c, teal, 13, x, 12, x, H-9)
+			bar(c, foam, 12, x-11, H-9, x+11, H-9)
+		}
+		bar(c, coral, 14, 22, 10, W-22, 10)
+	}
+	amplitude := .48
+	if len(s.Cast) > 1 {
+		amplitude = .37
+	}
+	a := amplitude * math.Sin(2*pi*t/2.7)
 	x, y := 432+431*math.Sin(a), 431*math.Cos(a)
 	width := 127.
 	if len(s.Cast) > 1 {
 		width = 205
 	}
-	for _, d := range []float64{-1, 1} {
-		u := width * d
-		if s.Cast[0][Scoop] == nil || (len(s.Cast) > 1 && s.Cast[1][Scoop] == nil) {
-			bar(c, lemon, 7, 432+u, 3, x+u, y)
+	// Each suspension point is shared by the anchor and its rope.
+	for i, f := range s.Cast {
+		offset := 0.
+		if len(s.Cast) == 2 {
+			offset = 216*float64(i) - 108
 		}
-		bar(c, coral, 11, 412+u, 4, 452+u, 4)
-		bolt(c, 432+u, 6)
+		for _, d := range []float64{-1, 1} {
+			u := offset + 66*d
+			bar(c, coral, 11, 412+u, 6, 452+u, 6)
+			if f[Scoop] == nil {
+				bar(c, lemon, 7, 432+u, 6, x+u, y)
+				bolt(c, 432+u, 6)
+			}
+		}
 	}
 	bar(c, teal, 27, x-width-12, y+5, x+width+12, y+5)
 	line(c, foam, 5, x-width-11, y-3, x+width+11, y-3)
@@ -205,11 +238,11 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 		n := 0
 		if d*a > .3 {
 			n = 2
-		} else if d*a < -.5 {
+		} else if d*a < -.3 {
 			n = 1
 		}
 		if f[Scoop] != nil {
-			swingSeat(im, c, f, x+off, y, 432+off, 3, 286, d, a, math.Cos(2*pi*t/2.7))
+			swingSeat(im, c, f, x+off, y, 432+off, 6, 286, d, a, math.Cos(2*pi*t/2.7))
 		} else {
 			p.paint(im, f[n])
 		}

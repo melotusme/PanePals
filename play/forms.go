@@ -154,6 +154,21 @@ func accents(c *gg.Context, x, y, d, t, size float64) {
 	}
 }
 
+// The drawing sheets use a 10.8-unit score. Breathe between phrases,
+// never stop between consecutive drawings of the same gesture.
+const taiSeconds = 28.
+
+func taiClock(t float64) float64 {
+	phrases := [...][2]float64{{0, 0}, {4.4, 1.33}, {8.7, 3.04}, {16.2, 6}, {20, 7.05}, {23, 8.22}, {taiSeconds, 10.8}}
+	for i, b := range phrases[1:] {
+		if t <= b[0] {
+			a := phrases[i]
+			r := clamp((t - a[0]) / (b[0] - a[0]))
+			return mix(a[1], b[1], .55*r+.45*ease(r))
+		}
+	}
+	return 10.8
+}
 func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 	hard := s.Kind == Baji
 	for i, f := range s.Cast {
@@ -168,8 +183,15 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 			delay = .15
 		}
 		u := max(0., t-delay*float64(i)*beat(t, 0, .87, s.Duration()))
+		if !hard {
+			u = taiClock(u)
+		}
 		base, moves := f.form(hard)
 		cell, lean := practice(u, hard, moves)
+		if !hard {
+			// Keep the support foot planted as the weight rolls between guards.
+			lean += .009 * math.Sin(2*pi*t/5.8) * math.Sin(pi*clamp(u/10.8))
+		}
 		n := base + cell
 		p := grounded(f[n], x, y, size, d, lean)
 		if !hard {

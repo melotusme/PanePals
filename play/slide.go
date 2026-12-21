@@ -31,7 +31,8 @@ var slideLayers = sync.OnceValues(func() (*image.RGBA, *image.RGBA) {
 	return layer(trackPNG), layer(railPNG)
 })
 
-const slideTurn = 3.85
+const climbDuration = 8 * .46
+const slideTurn = 3.85 + (climbDuration - 2.37)
 
 // Project from the same centimetre coordinates as tools/playground.py.
 // Positive depth goes away from the camera, positive elevation goes up.
@@ -56,8 +57,16 @@ func contact(c *gg.Context, at point, rx, ry, slope, alpha float64) {
 }
 
 func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
+	if !front {
+		guide(c)
+	}
 	for i, f := range s.Cast {
-		u := t - 1.08 - slideTurn*float64(i)
+		elapsed := t - slideTurn*float64(i)
+		u := elapsed - 1.08
+		if elapsed >= 0 {
+			// Allow a full weight transfer on each tread without slowing the descent.
+			u = min(elapsed/climbDuration, 1)*2.37 + max(0., elapsed-climbDuration) - 1.08
+		}
 		// The second player walks onto the ladder as soon as it is clear.
 		if front != (u < -1.08 || u >= 3.36) {
 			continue
@@ -67,7 +76,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 		switch {
 		case u < -1.08:
 			r := ease((u + 2.44) / 1.36)
-			p.foot = point{332 - 248*r, 530}
+			p.foot = point{332 - 277*r, 530 - 29*r}
 			p.tilt = .053 * math.Sin(4*t)
 			p.nod = .073 * math.Sin(4*t-.5)
 			if r > 0 {
@@ -79,42 +88,24 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 				p.dir = -1
 			}
 			contact(c, p.foot, 84, 11, 0, .31)
-		case u < 1.29:
-			steps := clamp((u+1.08)/2.37) * 6
-			step := steps - math.Floor(steps)
-			progress := (math.Floor(steps) + ease(step)) / 6
-			q := math.Sin(pi * step)
-			foot := point{84, 530}.to(project(199, 144, 207), progress)
-			foot.y -= 10 * q
-			p.foot = foot
-			p.height = 215 + 16*progress
-			p.tilt = .045 + .052*q
-			n = 9 + int(steps*2)%6
-			if f[Climb] != nil {
-				n = Climb + 1 + int(steps*2)%2
-				if steps < .48 {
-					n = Climb
-				}
-				p = pinned(foot.x, foot.y, 256+11*progress, 1, .04*q, 174, 343)
-				p.nod = -.035 * q
-			}
-			contact(c, point{foot.x + 4, foot.y + 8*q}, 53, 11, 0, .3)
+		case u < 1.39:
+			climbStride((u+1.08)/2.37).paint(im, c, f)
+			continue
 		case u < 1.93:
-			r := ease((u - 1.29) / .64)
-			at := project(199+74*r, 144, 207+4*r)
-			at.y -= 9 * math.Sin(pi*r)
+			// Stay on the platform until both feet are down, squat, then sit.
+			r := ease((u - 1.43) / .5)
+			at := project(237+36*r, 144, 212-r)
 			p.foot = at
-			p.height = 224
-			p.tilt = .068 * math.Sin(pi*r)
 			if f[Climb] != nil {
 				n = Climb + 3
-				p = pinned(at.x, at.y, 266, 1, .06*math.Sin(pi*r), 180, 343)
-				if r > .49 {
+				p = pinned(at.x, at.y, 242, 1, 0, 172, 343)
+				p.bend = .21 * r
+				if r > .54 {
 					n = Climb + 4
 					p = pinned(at.x, at.y, 279, 1, -.04, 143, 305)
 				}
 			}
-			contact(c, at, 68, 13, 0, .38)
+			contact(c, at, 35, 7, 0, .38)
 		case u < 3.36:
 			elapsed := (u - 1.93) / 1.43
 			// Acceleration on entry, peak speed on the steepest part, run out
@@ -177,7 +168,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 			p.tilt = .056 * math.Sin(5*u)
 			p.nod = .076 * math.Sin(5*u-.7)
 			n = 3 + int(3*u)%2
-			if i == 0 && t > 6.5 && t < 7.48 && f[Climb] != nil {
+			if i == 0 && u > slideTurn+1.57 && u < slideTurn+2.55 && f[Climb] != nil {
 				n = Climb + 10
 				p.dir = 1
 				p.height = 269

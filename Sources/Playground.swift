@@ -49,8 +49,16 @@ final class Playground: NSImageView {
   required init?(coder: NSCoder) { fatalError() }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) { startDrag = NSEvent.mouseLocation }
+  override func mouseDragged(with event: NSEvent) {
+    guard let origin = startDrag, let pet = actors.first, dock != nil else { return }
+    let pos = NSEvent.mouseLocation
+    if hypot(pos.x - origin.x, pos.y - origin.y) > 6 { controller.director.preview(pet, at: pos) }
+  }
   override func mouseUp(with event: NSEvent) {
-    defer { startDrag = nil }
+    defer {
+      startDrag = nil
+      controller.director.cancel()
+    }
     if let origin = startDrag, let pet = actors.first, dock != nil {
       let pos = NSEvent.mouseLocation
       if hypot(pos.x - origin.x, pos.y - origin.y) > 6 {
@@ -78,7 +86,7 @@ final class Playground: NSImageView {
     actors.removeAll()
   }
   func contains(_ pet: Pet) -> Bool { actors.contains { $0 === pet } }
-  func addMenu(_ menu: NSMenu, active: Int?) {
+  func addMenu(_ menu: NSMenu, active: Int?, exports: NSMenu) {
     var selected = controller.pets.filter { $0.visible }
     if let active, let i = selected.firstIndex(where: { $0.index == active }) {
       selected.swapAt(0, i)
@@ -99,13 +107,13 @@ final class Playground: NSImageView {
       title: team.count == 2 ? "游乐场 · 双人" : "游乐场 · 单人", action: nil, keyEquivalent: "")
     entry.submenu = games
     menu.addItem(entry)
-    for (n, label) in labels.enumerated() {
+    for (n, label) in labels.enumerated() where n != 6 {
       games.addItem(Item(label) { self.play(n, team) })
     }
     if team.count == 2 {
       let pair = team.sorted { $0.index < $1.index }
       for orca in [false, true] {
-        menu.addItem(
+        exports.addItem(
           Item(orca ? "导出双人组合给 Orca…" : "安装双人组合到 Codex…") {
             self.export(pair, orca: orca)
           })
@@ -136,14 +144,14 @@ final class Playground: NSImageView {
   }
   func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
     let previous = panel.frame
-    let continuing = kind >= 15 && playing
+    let continuing = (15...17).contains(kind) && playing
     if continuing {
       if let p = renderer, p.isRunning { p.terminate() }
       renderer = nil
     } else {
       stop()
     }
-    leaving = kind >= 15
+    leaving = (15...17).contains(kind)
     self.automated = automated
     dock = target
     nextFollow = 0
@@ -152,8 +160,16 @@ final class Playground: NSImageView {
     let pipe = Pipe()
     p.executableURL = Self.helper
     p.arguments =
-      [target?.pinned == true ? "pin" : "play", String(kind)]
+      [target?.impact == true ? "snap" : (target?.pinned == true ? "pin" : "play"), String(kind)]
       + team.compactMap { packs[$0.index].dir?.path }
+    let input = target?.rim.court == true ? Pipe() : nil
+    if let input {
+      _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+      p.standardInput = input
+      p.environment = ProcessInfo.processInfo.environment.merging(["PANEPALS_COURT": "1"]) {
+        _, new in new
+      }
+    }
     p.standardOutput = pipe
     do { try p.run() } catch {
       stop()
@@ -185,16 +201,32 @@ final class Playground: NSImageView {
     }
     panel.level = first.panel.level
     panel.alphaValue = first.panel.alphaValue
-    panel.ignoresMouseEvents = automated || first.panel.ignoresMouseEvents
+    panel.ignoresMouseEvents =
+      automated || first.panel.ignoresMouseEvents || target?.rim.court == true
     actors = team
     renderer = p
     // Wait for the first complete frame before hiding the original pet windows.
     DispatchQueue.global(qos: .userInitiated).async {
       let source = pipe.fileHandleForReading
-      let length = 864 * 576 * 4
+      defer { try? input?.fileHandleForWriting.close() }
       var count = 0
       var start = 0.0
       while p.isRunning || count > 0 {
+        var width = 864
+        if let input {
+          width = DispatchQueue.main.sync {
+            guard self.renderer === p else { return 0 }
+            let size = self.panel.frame.size
+            return max(864, min(3456, Int((576 * size.width / max(1, size.height)).rounded())))
+          }
+          if width == 0 { break }
+          var request = UInt32(width).littleEndian
+          do {
+            try input.fileHandleForWriting.write(
+              contentsOf: withUnsafeBytes(of: &request) { Data($0) })
+          } catch { break }
+        }
+        let length = width * 576 * 4
         var bytes = Data()
         while bytes.count < length {
           guard let chunk = try? source.read(upToCount: length - bytes.count), !chunk.isEmpty else {
@@ -204,7 +236,8 @@ final class Playground: NSImageView {
         }
         guard bytes.count == length, let provider = CGDataProvider(data: bytes as CFData),
           let cg = CGImage(
-            width: 864, height: 576, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 864 * 4,
+            width: width, height: 576, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
@@ -218,7 +251,7 @@ final class Playground: NSImageView {
           let display =
             target?.rim.vertical == true
             ? (cg.cropping(
-              to: CGRect(x: kind == Rim.left.rawValue ? 432 : 0, y: 0, width: 432, height: 576))
+              to: CGRect(x: kind == 10 || kind == 22 ? 432 : 0, y: 0, width: 432, height: 576))
               ?? cg)
             : cg
           self.image = NSImage(

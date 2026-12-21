@@ -23,18 +23,26 @@ const (
 	Baji
 	PeekLeft
 	PeekRight
-	DigTop
+	Treasure
 	NapTop
 	Hang
 	Fly
 	Scoot
 	Garden
+	Badminton
+	Jianzi
+	Football
+	InsideLeft
+	InsideRight
+	Hammock
+	SwingStand
 	SceneCount
 )
 
 type Stage struct {
+	airTime     float64
 	Cast        Cast
-	Kind        int
+	Kind, width int
 	back, front *image.RGBA
 }
 
@@ -110,7 +118,7 @@ func New(kind int, cast Cast) *Stage {
 	switch kind {
 	case Swing:
 		shade(c, 443, 529, 379)
-		for _, x := range []float64{215, 673} {
+		for _, x := range []float64{157, 726} {
 			k := 1.
 			if x < 400 {
 				k = -1
@@ -120,9 +128,9 @@ func New(kind int, cast Cast) *Stage {
 				bar(c, foam, 20, x+k*d, 494, x+k*d, 512)
 			}
 		}
-		bar(c, coral, 35, 178, 59, 710, 59)
-		line(c, "#FFB685", 6, 181, 50, 705, 50)
-		for _, x := range []float64{215, 673} {
+		bar(c, coral, 35, 137, 59, 746, 59)
+		line(c, "#FFB685", 6, 143, 50, 737, 50)
+		for _, x := range []float64{157, 726} {
 			bolt(c, x, 59)
 		}
 		for i := 0; i < 5; i++ {
@@ -155,9 +163,9 @@ func New(kind int, cast Cast) *Stage {
 		}
 		grass(f, 110, 527)
 		grass(f, 733, 527)
-	case Dig, Castle, DigTop:
+	case Dig, Castle, Treasure:
 		sandbox(c, f)
-	case Kite, Bag:
+	case Kite:
 		meadow(c)
 	}
 	return s
@@ -167,25 +175,27 @@ func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
 	switch s.Kind {
 	case Taiji:
-		return 10.8
+		return taiSeconds
 	case Baji:
 		return 6.4
 	case Slide:
 		return float64(len(s.Cast))*slideTurn + 2.10
-	case Dig, Castle, DigTop:
+	case Dig, Castle, Treasure:
 		return 8.5
 	case Scoot:
 		return 3.52
 	case Fly, Garden:
 		return DepartDuration
-	case Hang:
+	case Hang, SwingStand:
 		return 8.1
-	case NapTop:
+	case NapTop, Hammock:
 		return 12
-	case Kite, Hide, PeekLeft, PeekRight:
+	case Kite, Hide, PeekLeft, PeekRight, InsideLeft, InsideRight:
 		return 8
+	case Badminton, Jianzi, Football:
+		return 6 * period(s.Kind)
 	case Bag:
-		return tossPeriod * 4
+		return (tossPeriod + s.airTime) * 4
 	case Swing:
 		return 7.2
 	}
@@ -193,6 +203,16 @@ func (s *Stage) Duration() float64 {
 }
 
 func (s *Stage) Frame(t float64) *image.RGBA {
+	if Sport(s.Kind) {
+		if s.Kind == Bag && s.airTime > 0 {
+			period := tossPeriod + s.airTime
+			u := math.Mod(t, period)
+			// Extra distance stretches the airborne segment alone.
+			extra := clamp((u - release) / (catchTime - release + s.airTime))
+			t = math.Floor(t/period)*tossPeriod + u - extra*s.airTime
+		}
+		return s.court(t)
+	}
 	im := image.NewRGBA(s.back.Bounds())
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
@@ -203,27 +223,25 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.slide(im, c, t, false)
 	case Bounce:
 		s.bounce(im, c, t)
-	case Dig, Castle, DigTop:
+	case Dig, Castle, Treasure:
 		s.sand(im, c, t)
 	case Kite:
 		s.kite(im, c, t)
-	case Bag:
-		s.toss(im, c, t)
 	case Taiji, Baji:
 		s.forms(im, c, t)
 	case Hide:
 		s.hide(im, c, t)
-	case PeekLeft, PeekRight:
+	case PeekLeft, PeekRight, InsideLeft, InsideRight:
 		s.peek(im, t)
 		// A small leaf remains clickable even when the cast is hidden.
-		if s.Kind == PeekLeft {
+		if s.Kind == PeekLeft || s.Kind == InsideRight {
 			leaf(c, W, 300, -1.2, 49, foam)
 		} else {
 			leaf(c, 0, 300, 1.2, 49, foam)
 		}
-	case NapTop:
+	case NapTop, Hammock:
 		s.sleep(im, c, t)
-	case Hang:
+	case Hang, SwingStand:
 		s.hanging(im, c, t)
 	case Fly, Scoot, Garden:
 		s.depart(im, c, t)
@@ -232,7 +250,7 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 	if s.Kind == Slide {
 		s.slide(im, c, t, true)
 	}
-	if s.Kind == DigTop {
+	if s.Kind == Treasure {
 		draw.Draw(im, im.Bounds(), im, image.Pt(0, -25), draw.Src)
 		clear(im.Pix[:25*im.Stride])
 	}
@@ -244,7 +262,7 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 func (s *Stage) Playback(t float64, pin bool) *image.RGBA {
 	im := s.Frame(t)
 	a := 1.
-	if s.Kind >= Fly {
+	if s.Kind >= Fly && s.Kind <= Garden {
 		a = ease((t + .04) / .22)
 	} else if !pin {
 		a = min(ease((t+.04)/.18), ease((s.Duration()-t)/.24))

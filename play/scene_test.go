@@ -161,7 +161,7 @@ func TestOcclusionAndDeparture(t *testing.T) {
 			s := New(k, cast[:n])
 			for i := 0; i < n; i++ {
 				switch k {
-				case Hide, PeekLeft, PeekRight:
+				case Hide, PeekLeft, PeekRight, InsideLeft, InsideRight:
 					shift := float64(i) * 3.57
 					if k == Hide {
 						shift = float64(i) * 4

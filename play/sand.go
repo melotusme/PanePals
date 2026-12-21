@@ -114,7 +114,11 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			tip = beat(r, .3, .41, .59)
 		}
 		lean := plunge*.13 - lift*.066 + .025*math.Sin(4*t+float64(i))
-		p := pose{foot: point{center - 206*d, 464}, dir: d, height: 310, tilt: lean, nod: .09*plunge - .06*tip + .038*math.Sin(t*4-1)}
+		spot := center
+		if s.Kind == Castle {
+			spot -= 42 * d * ease((t-1.25)/2.7)
+		}
+		p := pose{foot: point{spot - 206*d, 464}, dir: d, height: 310, tilt: lean, nod: .09*plunge - .06*tip + .038*math.Sin(t*4-1)}
 		p.scoop = point{13*plunge + 8*tip, -21*lift + 6*plunge}
 		// Watch the other player pour, then take the next scoop.
 		if !solo {
@@ -142,7 +146,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			if t > 7.42+float64(i)*.13 {
 				n = Scoop + 3
 			}
-			p = pinned(center-214*d, 469, 355, d, lean*.47, 174, 339)
+			p = pinned(spot-214*d, 469, 355, d, lean*.47, 174, 339)
 			p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
 			p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
 			p = p.bounded()
@@ -218,7 +222,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		// A tiny crab peeks out of the finished pile.
 		y := 488 - h - 14*finish + 3*math.Sin(7*t)
-		if finish > 0 && s.Kind == DigTop {
+		if finish > 0 && s.Kind == Treasure {
 			// A crystal hidden in the sill comes free on the last scoop.
 			c.Push()
 			c.Translate(center, y-36*finish)

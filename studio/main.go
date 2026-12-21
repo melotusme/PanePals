@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"github.com/melotusme/PanePals/play"
 	"os"
@@ -17,7 +18,7 @@ func main() {
 	if a[0] != "pair" && a[0] != "orca" {
 		var err error
 		n, err = strconv.Atoi(a[1])
-		if (a[0] != "play" && a[0] != "pin") || err != nil || n < 0 || n >= play.SceneCount {
+		if (a[0] != "play" && a[0] != "pin" && a[0] != "snap") || err != nil || n < 0 || n >= play.SceneCount {
 			os.Exit(2)
 		}
 	}
@@ -38,15 +39,21 @@ func main() {
 		return
 	}
 	stage := play.New(n, cast)
-	pin := a[0] == "pin"
-	for {
-		for i := 0; float64(i) < stage.Duration()*play.FPS; i++ {
-			frame := stage.Playback(float64(i)/play.FPS, pin)
-			if _, err := os.Stdout.Write(frame.Pix); err != nil {
+	pin := a[0] != "play"
+	width := uint32(play.W)
+	for i := 0; ; i++ {
+		// Only window sports need a variable-width surface. Read the current
+		// width from the parent before each frame, including live resizes.
+		if play.Sport(n) && os.Getenv("PANEPALS_COURT") == "1" {
+			if binary.Read(os.Stdin, binary.LittleEndian, &width) != nil || width < play.W || width > 6*play.H {
 				return
 			}
 		}
-		if !pin {
+		if !pin && float64(i) >= stage.Duration()*play.FPS {
+			return
+		}
+		frame := stage.WindowFrame(float64(i)/play.FPS, pin, a[0] == "snap", int(width))
+		if _, err := os.Stdout.Write(frame.Pix); err != nil {
 			return
 		}
 	}

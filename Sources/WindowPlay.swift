@@ -1,48 +1,87 @@
 import Cocoa
 
-// IDs match the stage renderer. Window geometry is kept in memory only.
-enum Rim: Int, CaseIterable {
-  case left = 10
-  case right, dig, nap, hanging
-  var vertical: Bool { self == .left || self == .right }
-  var label: String {
-    ["左侧探头", "右侧探头", "上沿挖宝", "上沿睡觉", "下沿荡秋千"][rawValue - Rim.left.rawValue]
+enum Side { case left, right, top, bottom }
+struct Rim {
+  let side: Side
+  let inside: Bool
+  let kind: Int
+  let label: String
+  var vertical: Bool { side == .left || side == .right }
+  var court: Bool { Self.sports.contains(kind) }
+  static let sports = [6, 18, 19, 20]
+  static let sportNames = ["丢沙包", "打羽毛球", "踢毽子", "踢足球"]
+  static func sport(_ k: Int) -> Rim {
+    Rim(side: .bottom, inside: true, kind: k, label: sportNames[sports.firstIndex(of: k)!])
   }
-  func frame(_ r: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat) -> CGRect? {
-    let free: CGFloat
-    switch self {
-    case .left: free = r.minX - work.minX
-    case .right: free = work.maxX - r.maxX
-    case .dig, .nap: free = work.maxY - r.maxY
-    case .hanging: free = r.minY - work.minY
+  static func choices(_ inside: Bool) -> [Rim] {
+    let poses: [(Side, Int, String)] = [
+      (.left, inside ? 21 : 10, "左侧探头"), (.right, inside ? 22 : 11, "右侧探头"),
+      (.bottom, 12, "下沿挖宝"), (.top, inside ? 23 : 13, "上沿睡觉"),
+      (.bottom, inside ? 13 : 23, "下沿睡觉"), (.top, inside ? 14 : 24, "上沿荡秋千"),
+      (.bottom, inside ? 24 : 14, "下沿荡秋千"),
+    ]
+    return poses.map { Rim(side: $0.0, inside: inside, kind: $0.1, label: $0.2) }
+  }
+  static let all = choices(true) + choices(false)
+  func frame(_ host: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat) -> CGRect? {
+    let clip = host.intersection(work)
+    guard !clip.isEmpty, (0...1).contains(fraction) else { return nil }
+    if court {
+      let h = min(clip.height, clip.width / 1.5, max(height * 1.7, clip.width / 6))
+      guard h >= 96, clip.width <= h * 6 + 0.01 else { return nil }
+      return CGRect(x: clip.minX, y: clip.minY, width: clip.width, height: h)
     }
-    // Side scenes use only the outer half of the canvas.
-    let ratio: CGFloat = vertical ? 0.75 : 1.5
+    let free: CGFloat
+    switch side {
+    case .left: free = inside ? clip.width : host.minX - work.minX
+    case .right: free = inside ? clip.width : work.maxX - host.maxX
+    case .top: free = inside ? clip.height : work.maxY - host.maxY
+    case .bottom: free = inside ? clip.height : host.minY - work.minY
+    }
     let h =
       vertical
-      ? min(height * 1.55, free / ratio, r.height, work.height)
-      : min(height * 1.55, free, r.width / ratio, work.width / ratio)
+      ? min(height * 1.55, free / 0.75, clip.height) : min(height * 1.55, free, clip.width / 1.5)
     guard h >= 96 else { return nil }
-    let w = h * ratio
+    let w = h * (vertical ? 0.75 : 1.5)
     let x: CGFloat
     let y: CGFloat
     if vertical {
-      let lo = max(work.minY, r.minY)
-      let hi = min(work.maxY, r.maxY) - h
-      guard hi >= lo else { return nil }
-      x = self == .left ? r.minX - w : r.maxX
-      y = min(hi, max(lo, r.minY + r.height * fraction - h / 2))
+      if side == .left {
+        x = inside ? clip.minX : host.minX - w
+      } else {
+        x = inside ? clip.maxX - w : host.maxX
+      }
+      y = min(clip.maxY - h, max(clip.minY, clip.minY + clip.height * fraction - h / 2))
     } else {
-      let lo = max(work.minX, r.minX)
-      let hi = min(work.maxX, r.maxX) - w
-      guard hi >= lo else { return nil }
-      x = min(hi, max(lo, r.minX + r.width * fraction - w / 2))
-      y = self == .hanging ? r.minY - h : r.maxY
+      x = min(clip.maxX - w, max(clip.minX, clip.minX + clip.width * fraction - w / 2))
+      if side == .top {
+        y = inside ? clip.maxY - h : host.maxY
+      } else {
+        y = inside ? clip.minY : host.minY - h
+      }
     }
     return CGRect(x: x, y: y, width: w, height: h)
   }
+  func distance(_ at: CGPoint, _ b: CGRect, _ r: CGRect) -> CGFloat {
+    let pointer: CGFloat
+    let body: CGFloat
+    switch side {
+    case .left:
+      pointer = at.x - r.minX
+      body = (inside ? b.minX : b.maxX) - r.minX
+    case .right:
+      pointer = r.maxX - at.x
+      body = (inside ? b.maxX : b.minX) - r.maxX
+    case .top:
+      pointer = r.maxY - at.y
+      body = (inside ? b.maxY : b.minY) - r.maxY
+    case .bottom:
+      pointer = at.y - r.minY
+      body = (inside ? b.minY : b.maxY) - r.minY
+    }
+    return (pointer >= 0) == inside ? min(abs(pointer), abs(body)) : .infinity
+  }
 }
-
 struct HostWindow {
   let id: CGWindowID
   let pid: pid_t
@@ -76,58 +115,138 @@ struct DockTarget {
   let rim: Rim
   let fraction: CGFloat
   let pinned: Bool
+  let impact: Bool
   func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
     rim.frame(window.rect, in: window.work, height: pet.panel.frame.height, fraction: fraction)
   }
   static func find(_ pet: Pet, rims: [Rim], drop: NSPoint? = nil, pin: Bool = false) -> DockTarget?
   {
     let box = pet.panel.frame
-    let threshold = max(18, min(56, box.height * 0.16))
     var best: DockTarget?
-    var distance = CGFloat.infinity
+    var distance = max(18, min(56, box.height * 0.16)) + 0.01
     var covered = [CGRect]()
     for window in HostWindow.visible() {
-      let r = window.rect
-      defer { covered.append(r) }
+      let clip = window.rect.intersection(window.work)
+      defer { covered.append(clip) }
       guard window.work.intersects(box) else { continue }
+      let at = drop ?? CGPoint(x: clip.midX, y: clip.midY)
       for rim in rims {
-        let at = drop ?? NSPoint(x: r.midX, y: r.midY)
-        let fraction = rim.vertical ? (at.y - r.minY) / r.height : (at.x - r.minX) / r.width
-        guard (0...1).contains(fraction) else { continue }
-        let target = DockTarget(host: window, rim: rim, fraction: fraction, pinned: pin)
-        guard let frame = target.frame(window, pet) else { continue }
+        let fraction =
+          rim.vertical ? (at.y - clip.minY) / clip.height : (at.x - clip.minX) / clip.width
+        let delta = drop == nil ? 0 : rim.distance(at, box, clip)
+        guard delta < distance else { continue }
+        let target = DockTarget(
+          host: window, rim: rim, fraction: fraction, pinned: pin, impact: drop != nil)
+        guard let rect = target.frame(window, pet) else { continue }
         var contact = at
-        let delta: CGFloat
-        switch rim {
-        case .left:
-          contact.x = r.minX
-          delta = min(abs(at.x - r.minX), abs(box.maxX - r.minX))
-        case .right:
-          contact.x = r.maxX
-          delta = min(abs(at.x - r.maxX), abs(box.minX - r.maxX))
-        case .dig, .nap:
-          contact.y = r.maxY
-          delta = min(abs(at.y - r.maxY), abs(box.minY - r.maxY))
-        case .hanging:
-          contact.y = r.minY
-          delta = min(abs(at.y - r.minY), abs(box.maxY - r.minY))
+        switch rim.side {
+        case .left: contact.x = clip.minX + 1
+        case .right: contact.x = clip.maxX - 1
+        case .top: contact.y = clip.maxY - 1
+        case .bottom: contact.y = clip.minY + 1
         }
         guard
           !covered.contains(where: {
-            $0.contains(contact) || $0.contains(CGPoint(x: frame.midX, y: frame.midY))
+            $0.contains(contact) || $0.contains(CGPoint(x: rect.midX, y: rect.midY))
+              || ($0.intersects(rect) && rim.court)
           })
         else { continue }
         if drop == nil { return target }
-        if delta <= threshold && delta < distance {
-          distance = delta
-          best = target
-        }
+        distance = delta
+        best = target
       }
     }
     return best
   }
 }
 
+// A mouse-transparent preview stays on the selected side, above the dragged pet.
+final class SnapHint: NSView {
+  let panel = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    defer: false)
+  var rim: Rim?
+  var timer: Timer?
+  init() {
+    super.init(frame: .zero)
+    panel.contentView = self
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.level = .popUpMenu
+    panel.hidesOnDeactivate = false
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  func show(_ target: DockTarget?, _ pet: Pet) {
+    guard let target, let rect = target.frame(target.host, pet) else {
+      hide()
+      return
+    }
+    rim = target.rim
+    panel.setFrame(rect, display: false)
+    if timer == nil {
+      let t = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+        self?.needsDisplay = true
+      }
+      RunLoop.main.add(t, forMode: .common)
+      timer = t
+      panel.orderFrontRegardless()
+    }
+    needsDisplay = true
+  }
+  func hide() {
+    timer?.invalidate()
+    timer = nil
+    panel.orderOut(nil)
+    rim = nil
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    guard let rim else { return }
+    NSColor.clear.setFill()
+    bounds.fill(using: .copy)
+    let pulse =
+      NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ? 0.5 : (1 + sin(ProcessInfo.processInfo.systemUptime * 8)) / 2
+    let accent =
+      rim.inside
+      ? NSColor(srgbRed: 0.13, green: 0.92, blue: 0.78, alpha: 1)
+      : NSColor(srgbRed: 1, green: 0.73, blue: 0.26, alpha: 1)
+    let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 15, yRadius: 15)
+    accent.withAlphaComponent(0.08 + 0.06 * pulse).setFill()
+    outline.fill()
+    accent.withAlphaComponent(0.8).setStroke()
+    outline.lineWidth = 2
+    outline.stroke()
+    let rail: NSRect
+    if rim.vertical {
+      rail = NSRect(
+        x: (rim.side == .left) == rim.inside ? 0 : bounds.width - 6, y: 12, width: 6,
+        height: bounds.height - 24)
+    } else {
+      rail = NSRect(
+        x: 12, y: (rim.side == .bottom) == rim.inside ? 0 : bounds.height - 6,
+        width: bounds.width - 24, height: 6)
+    }
+    accent.setFill()
+    NSBezierPath(roundedRect: rail, xRadius: 3, yRadius: 3).fill()
+    let r = 4 + 2 * pulse
+    NSColor.white.setFill()
+    NSBezierPath(ovalIn: NSRect(x: rail.midX - r, y: rail.midY - r, width: r * 2, height: r * 2))
+      .fill()
+    let label = (rim.inside ? "内侧 · " : "外侧 · ") + rim.label
+    let font = NSFont.systemFont(ofSize: min(13, (bounds.width - 12) / 7.6), weight: .semibold)
+    let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    let text = label.size(withAttributes: attrs)
+    let pill = NSRect(
+      x: bounds.midX - text.width / 2 - 5, y: bounds.maxY - text.height - 21,
+      width: text.width + 10, height: text.height + 10)
+    NSColor(white: 0.10, alpha: 0.92).setFill()
+    NSBezierPath(roundedRect: pill, xRadius: 10, yRadius: 10).fill()
+    label.draw(at: NSPoint(x: pill.minX + 5, y: pill.minY + 5), withAttributes: attrs)
+  }
+}
 struct Deck {
   var remaining = [Int]()
   var last: Int?
@@ -170,30 +289,72 @@ final class Director {
     }
     random(actors, auto: true)
   }
+  func game(_ k: Int, _ team: [Pet], auto: Bool = false) {
+    guard let pet = team.first else { return }
+    let anchor = Rim.sports.contains(k) ? DockTarget.find(pet, rims: [.sport(k)]) : nil
+    controller.playground.play(k, team, target: anchor, automated: auto)
+  }
   func random(_ team: [Pet], auto: Bool) {
     guard let pet = team.first else { return }
     if mode == 4 || Int.random(in: 0..<3) == 0 {
-      let first = Rim(rawValue: edges.draw(Rim.left.rawValue..<(Rim.hanging.rawValue + 1)))!
-      if let anchor = DockTarget.find(
-        pet, rims: [first] + Rim.allCases.filter { $0 != first }.shuffled())
-      {
-        controller.playground.play(anchor.rim.rawValue, team, target: anchor, automated: auto)
+      let pool = Rim.all + Rim.sports.map { Rim.sport($0) }
+      let first = edges.draw(0..<pool.count)
+      var order = pool
+      let preferred = order.remove(at: first)
+      if let anchor = DockTarget.find(pet, rims: [preferred] + order.shuffled()) {
+        controller.playground.play(anchor.rim.kind, team, target: anchor, automated: auto)
         return
       }
     }
-    controller.playground.play(scenes.draw(0..<Rim.left.rawValue), team, automated: auto)
+    let kinds = Array(0..<10) + [18, 19, 20]
+    game(kinds[scenes.draw(0..<kinds.count)], team, auto: auto)
+  }
+  private lazy var hint = SnapHint()
+  private var order = [Rim]()
+  private var candidate: DockTarget?
+  func preview(_ pet: Pet, at point: NSPoint) {
+    guard snap else { return }
+    if order.isEmpty { order = Rim.all.shuffled() }
+    candidate = DockTarget.find(pet, rims: order, drop: point, pin: true)
+    hint.show(candidate, pet)
+  }
+  func cancel() {
+    if !order.isEmpty { hint.hide() }
+    order = []
+    candidate = nil
   }
   func dropped(_ pet: Pet, at point: NSPoint) {
     schedule()
-    if snap,
-      let target = DockTarget.find(pet, rims: Rim.allCases.shuffled(), drop: point, pin: true)
-    {
-      controller.playground.play(target.rim.rawValue, [pet], target: target)
+    if order.isEmpty { preview(pet, at: point) }
+    let selected = candidate
+    cancel()
+    if snap, let target = selected {
+      controller.playground.play(target.rim.kind, [pet], target: target)
     }
   }
   func add(_ menu: NSMenu, _ team: [Pet]) {
     guard let first = team.first else { return }
-    let settings = NSMenu()
+    let windows = menu.group("窗口互动")
+    for inside in [true, false] {
+      let actions = windows.group(inside ? "窗口内侧" : "窗口外侧")
+      for rim in Rim.choices(inside) {
+        actions.addItem(
+          Item(rim.label) {
+            if let target = DockTarget.find(first, rims: [rim], pin: true) {
+              controller.playground.play(rim.kind, team, target: target)
+            } else {
+              alert("没有可用的窗口边缘", inside ? "请放大同屏窗口或移开遮挡。" : "请给窗口外侧留出空间，全屏时可选择窗口内侧。")
+            }
+          })
+      }
+    }
+    windows.addItem(.separator())
+    windows.addItem(Item("拖到窗口边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
+    let games = menu.group(team.count == 2 ? "窗口运动 · 双人" : "窗口运动 · 单人")
+    for (k, name) in zip(Rim.sports, Rim.sportNames) {
+      games.addItem(Item(name) { self.game(k, team) })
+    }
+    let settings = menu.group("随机编排 · " + Self.strategies[mode])
     settings.addItem(Item("随机演一场") { self.random(team, auto: false) })
     for (i, label) in Self.strategies.enumerated() {
       settings.addItem(
@@ -202,23 +363,24 @@ final class Director {
           self.schedule()
         })
     }
-    let windows = NSMenu()
-    windows.addItem(Item("拖到窗口边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
-    windows.addItem(.separator())
-    for rim in Rim.allCases {
-      windows.addItem(
-        Item(rim.label) {
-          if let target = DockTarget.find(first, rims: [rim], pin: true) {
-            controller.playground.play(rim.rawValue, team, target: target)
-          } else {
-            alert("窗口边缘空间不足", "请把同一屏幕的窗口移离屏幕边缘，留出至少 96 点高度。")
-          }
-        })
+  }
+}
+
+func verifyRims() {
+  let work = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+  let host = CGRect(x: -1500, y: 260, width: 960, height: 540)
+  for rim in Rim.all {
+    precondition((rim.frame(work, in: work, height: 172, fraction: 0.5) != nil) == rim.inside)
+    for f: CGFloat in [0, 0.5, 1] {
+      let b = rim.frame(host, in: work, height: 172, fraction: f)!
+      precondition(work.contains(b) && host.contains(b) == rim.inside)
+      precondition(rim.distance(CGPoint(x: b.midX, y: b.midY), b, host) < 0.001)
     }
-    for (label, sub) in [("窗口互动", windows), ("随机编排 · " + Self.strategies[mode], settings)] {
-      let entry = NSMenuItem(title: label, action: nil, keyEquivalent: "")
-      entry.submenu = sub
-      menu.addItem(entry)
+  }
+  for k in Rim.sports {
+    for rect in [host, work] {
+      let b = Rim.sport(k).frame(rect, in: work, height: 172, fraction: 0.5)!
+      precondition(b.width == rect.width && rect.contains(b) && b.minY == rect.minY)
     }
   }
 }

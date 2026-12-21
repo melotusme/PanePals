@@ -98,11 +98,12 @@ final class Pet: NSImageView {
     surprise = ProcessInfo.processInfo.systemUptime + Double.random(in: 22...39)
     switch n {
     case 0: queue = [(3, 0.18), (4, 0.22), (3, 0.19), (4, 0.28), (3, 0.15)]
-    case 1: queue = [(1, 0.12), (2, 0.28), (5, 1.65), (2, 0.44)]
-    case 2: queue = [(1, 0.14), (8, 2.4), (2, 0.35)]
+    case 1: queue = [(1, 0.12), (2, 0.22), (3, 0.14), (5, 1.65), (2, 0.44)]
+    case 2: queue = [(1, 0.14), (2, 0.16), (8, 2.4), (2, 0.35)]
     case 3:
       queue = [(6, 1.2)]
       nap = true
+    case 5: queue = [(1, 0.17), (0, 0.42)]
     case 6: queue = [(21, 0.68), (22, 0.44), (21, 0.32), (22, 0.58), (23, 1.85)]
     case 7: queue = [(15, 0.27), (16, 0.13), (17, 0.32), (16, 0.12), (15, 0.25), (2, 0.5)]
     case 8: queue = [(18, 0.45), (19, 0.65), (20, 0.48), (19, 0.35), (20, 0.75)]
@@ -175,6 +176,7 @@ final class Pet: NSImageView {
     drag = NSEvent.mouseLocation
     start = panel.frame.origin
     moved = false
+    controller.director.cancel()
   }
   override func mouseDragged(with e: NSEvent) {
     guard let d = drag else { return }
@@ -185,6 +187,7 @@ final class Pet: NSImageView {
       moved = true
       walk = 0
       panel.setFrameOrigin(NSPoint(x: start.x + x, y: start.y + y))
+      controller.director.preview(self, at: p)
     }
   }
   override func mouseUp(with e: NSEvent) {
@@ -195,10 +198,19 @@ final class Pet: NSImageView {
       controller.director.dropped(self, at: NSEvent.mouseLocation)
       return
     }
-    performAction(nap ? 0 : (e.clickCount > 1 ? 2 : 1))
+    performAction(nap ? 5 : (e.clickCount > 1 ? 2 : 1))
   }
   override func rightMouseDown(with e: NSEvent) {
     NSMenu.popUpContextMenu(controller.makeMenu(index), with: e, for: self)
+  }
+}
+extension NSMenu {
+  func group(_ name: String) -> NSMenu {
+    let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+    let child = NSMenu(title: name)
+    item.submenu = child
+    addItem(item)
+    return child
   }
 }
 final class Item: NSMenuItem {
@@ -265,26 +277,67 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
-    for i in pets.indices {
-      let pet = pets[i]
-      menu.addItem(
-        Item("显示" + packs[i].name, pet.visible) {
-          prefs.set(pet.visible, forKey: pet.key + "Hidden")
-          self.refresh()
-        })
-    }
-    menu.addItem(.separator())
-    playground.addMenu(menu, active: active)
+    let actions = menu.group("日常动作")
     for (i, name) in ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"].enumerated() {
-      menu.addItem(
+      actions.addItem(
         Item(name) {
           self.playground.stop()
           for p in self.pets where active == nil || active == p.index { p.performAction(i) }
         })
     }
+    let people = NSMenu()
+    let exports = NSMenu()
+    playground.addMenu(menu, active: active, exports: exports)
     menu.addItem(.separator())
+    menu.addItem(withTitle: "角色与形象", action: nil, keyEquivalent: "").submenu = people
+    for i in pets.indices {
+      let pet = pets[i]
+      people.addItem(
+        Item("显示" + packs[i].name, pet.visible) {
+          prefs.set(pet.visible, forKey: pet.key + "Hidden")
+          self.refresh()
+        })
+    }
+    people.addItem(.separator())
+    people.addItem(
+      Item("添加本地形象…") {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加形象"
+        guard panel.runModal() == .OK else { return }
+        defer { self.reloadPacks() }
+        do {
+          for url in panel.urls {
+            guard let pack = Pack.load(url) else { throw PackError.invalid }
+            try Pack.copy(pack, to: packsRoot.appendingPathComponent(pack.id), includeFrames: true)
+          }
+        } catch { alert("导入未完成", error.localizedDescription) }
+      })
+    people.addItem(
+      Item("打开形象目录") {
+        try? fm.createDirectory(at: packsRoot, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(packsRoot)
+      })
+    people.addItem(Item("重新载入形象") { self.reloadPacks() })
+    for orca in [false, true] {
+      people.addItem(
+        Item(orca ? "打开 Orca 导入目录…" : "安装到 ChatGPT / Codex…") {
+          do {
+            try exportPacks(orca: orca)
+            alert(
+              "已导出兼容形象",
+              orca ? "在 Orca 中选择 .codex-pet 文件夹里的 pet.json。" : "重新打开支持本地桌宠的应用，在个性化设置里选择形象。")
+          } catch { alert("导出未完成", error.localizedDescription) }
+        })
+    }
+    if !exports.items.isEmpty {
+      people.addItem(withTitle: "双人组合", action: nil, keyEquivalent: "").submenu = exports
+    }
+    let display = menu.group("外观与位置")
     for (name, key) in [("始终置顶", "top"), ("鼠标穿透", "pass"), ("偶尔散步", "roam")] {
-      menu.addItem(
+      display.addItem(
         Item(name, prefs.bool(forKey: key)) {
           prefs.set(!prefs.bool(forKey: key), forKey: key)
           self.refresh()
@@ -306,10 +359,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
           })
       }
       root.submenu = sub
-      menu.addItem(root)
+      display.addItem(root)
     }
-    menu.addItem(Item("回到屏幕右下角") { self.refresh(true) })
-    menu.addItem(
+    display.addItem(Item("回到屏幕右下角") { self.refresh(true) })
+    alerts.addMenu(menu.group("终端提醒"))
+    let system = menu.group("启动与更新")
+    system.addItem(
       Item("登录时启动", SMAppService.mainApp.status == .enabled) {
         do {
           let service = SMAppService.mainApp
@@ -317,49 +372,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
           if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         } catch { alert("请先把PanePals拖到应用程序", error.localizedDescription) }
       })
+    updater.addMenu(system)
     menu.addItem(.separator())
-    alerts.addMenu(menu)
-    menu.addItem(.separator())
-    menu.addItem(
-      Item("添加本地形象…") {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "添加形象"
-        guard panel.runModal() == .OK else { return }
-        defer { self.reloadPacks() }
-        do {
-          for url in panel.urls {
-            guard let pack = Pack.load(url) else { throw PackError.invalid }
-            try Pack.copy(pack, to: packsRoot.appendingPathComponent(pack.id), includeFrames: true)
-          }
-        } catch { alert("导入未完成", error.localizedDescription) }
-      })
-    menu.addItem(
-      Item("打开形象目录") {
-        try? fm.createDirectory(at: packsRoot, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(packsRoot)
-      })
-    menu.addItem(Item("重新载入形象") { self.reloadPacks() })
-    for orca in [false, true] {
-      menu.addItem(
-        Item(orca ? "打开 Orca 导入目录…" : "安装到 ChatGPT / Codex…") {
-          do {
-            try exportPacks(orca: orca)
-            alert(
-              "已导出兼容形象",
-              orca ? "在 Orca 中选择 .codex-pet 文件夹里的 pet.json。" : "重新打开支持本地桌宠的应用，在个性化设置里选择形象。")
-          } catch { alert("导出未完成", error.localizedDescription) }
-        })
-    }
-    menu.addItem(.separator())
-    updater.addMenu(menu)
     menu.addItem(Item("退出 PanePals") { NSApp.terminate(nil) })
     return menu
   }
 }
 if CommandLine.arguments.contains("--verify") {
+  verifyRims()
   testAlerts()
   try testClaude()
   testUpdates()
