@@ -34,19 +34,19 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		if s.Cast[1][Climb] != nil && math.Abs(turn) >= .48 {
 			bar(c, teal, 8, x-119, y, x-119, y-20)
-			bolt(c, x-119, y-20)
+			bar(c, coral, 8, x-132, y-20, x-106, y-20)
 		}
 		if s.Cast[1][Climb] != nil && math.Abs(turn) < .48 {
 			n = Climb + 9
 			p = pinned(128+17*approach, 525, 277, 1, .018+.055*push, 171, 344)
 			p.bend = .33*load + .08*approach
 			p.reach = point{12 * push, -10 * reach}
-			palm := p.wrist(104, -213)
+			palm := p.wrist(108, -210)
 			p.foot.x += (x - 119 - palm.x) * contact
 			// A short handhold lifts the contact to the helper’s palms.
 			gripY := mix(y-20, palm.y, contact)
 			bar(c, teal, 8, x-119, y, x-119, gripY)
-			bolt(c, x-119, gripY)
+			bar(c, coral, 8, x-132, gripY, x-106, gripY)
 		}
 		p.paint(im, s.Cast[1][n])
 		star(c, x-144, y-33, 15*push, gold)
@@ -129,12 +129,18 @@ func swingSeat(im *image.RGBA, c *gg.Context, f Frames, x, y, topX, topY, size, 
 	p := pinned(x, y-6, size, d, .46*a*d-.055*phase*d, 177, 266)
 	p.nod = -.034 * phase * d
 	for _, sign := range []float64{-1, 1} {
-		hand := p.mark(187+66*sign, 148)
+		hand := p.mark(192+60*sign, 149)
 		hook := topX + d*66*sign
 		attach := x + sign*d*size*.19
 		bar(c, gold, 5, hook, topY, hand.x, hand.y)
-		bar(c, gold, 5, hand.x, hand.y, attach, y-3)
+		if sign > 0 {
+			bar(c, gold, 5, hand.x, hand.y, attach, y-3)
+		}
 		bolt(c, hook, topY)
 	}
 	p.paint(im, f[n])
+	// Near rope passes in front of the sleeve, under the closed fist.
+	near := p.mark(132, 149)
+	bar(c, gold, 5, near.x, near.y, x-d*size*.19, y-3)
+	p.fingers(im, f[n], near, size*.048)
 }

@@ -147,7 +147,7 @@ func TestFormsAndMixedPacks(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		start := float64(i) * tossPeriod
-		palm := func(who int, t float64, solo bool) point { _, _, p := tossPose(who, t, solo); return p }
+		palm := bagPoint
 		for _, u := range []float64{release, catchTime} {
 			a, _ := trajectory(start+u-.0001, false, palm)
 			b, _ := trajectory(start+u+.0001, false, palm)

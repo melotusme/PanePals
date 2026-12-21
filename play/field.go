@@ -99,17 +99,14 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 		n = 9 + int(stride*10)%6
 		p.plant = 0
 	}
-	hand := p.wrist(79, -168)
-	if n == 11 || n == 14 {
-		hand = p.wrist(80, -196)
-	}
-	if n == 12 {
-		hand = p.wrist(95, -200)
-	}
+	// The reel follows the leading fist as the arms swap on each stride.
+	grips := [6]point{{92, -162}, {80, -162}, {83, -195}, {96, -199}, {78, -171}, {83, -195}}
+	grip := grips[n-9]
+	hand := p.wrist(grip.x, grip.y)
 	if n == 13 && p.plant == 1 && s.Cast[0][Scoop] != nil {
 		n = Scoop + 9
 		p = pinned(x, 514, 314, 1, -.068*lift+.035*gust, 175, 343)
-		hand = p.mark(273, 98)
+		hand = p.mark(277, 90)
 	}
 	contact(c, point{x, 516}, 71, 10, 0, .28)
 	c.SetHexColor(ink)
@@ -117,16 +114,23 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	c.MoveTo(hand.x, hand.y)
 	c.QuadraticTo((hand.x+sail.x)/2, (hand.y+sail.y)/2+82-61*lift, sail.x, sail.y)
 	c.Stroke()
-	p.paint(im, s.Cast[0][n])
 	if n != Scoop+9 {
 		c.Push()
-		c.Translate(hand.x+13, hand.y)
+		c.Translate(hand.x, hand.y)
 		c.Rotate(.4 + .16*gust)
 		bar(c, lemon, 12, 0, -14, 0, 14)
 		for _, y := range []float64{-15, 15} {
 			bar(c, teal, 5, -9, y, 9, y)
 		}
 		c.Pop()
+	}
+	p.paint(im, s.Cast[0][n])
+	if n == Scoop+9 {
+		// The thread runs from the painted reel across the sleeve and
+		// under the raised fist, then emerges on the far side.
+		reel := p.mark(178, 193)
+		line(c, ink, 2, reel.x, reel.y, hand.x, hand.y)
+		p.fingers(im, s.Cast[0][n], hand, 13)
 	}
 	c.Push()
 	c.Translate(sail.x, sail.y)
@@ -148,135 +152,4 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	if len(s.Cast) > 1 {
 		helper.paint(im, s.Cast[1][partnerFrame])
 	}
-}
-
-const tossPeriod = 2.16
-const release = .78
-const catchTime = 1.86
-
-// Pull back, hold for 160 ms, drive through release, then recover.
-// The receiver gives ground under the catch before starting the next wind-up.
-func throwBeat(i int, t float64, solo bool) (load, drive, catch, ready float64) {
-	for j := 0; j < 4; j++ {
-		u := t - float64(j)*tossPeriod
-		if solo || j%2 == i {
-			load += ease((u-.04)/.37) - ease((u-.57)/.19)
-			drive += beat(u, .57, .84, 1.36)
-		}
-		if solo || j%2 != i {
-			ready += beat(u, 1.19, 1.8, 2.01)
-			catch += beat(u, 1.85, 2.0, tossPeriod)
-		}
-	}
-	return
-}
-func catcher(i int, t float64, solo bool) pose {
-	d := 1. - 2*float64(i)
-	x := 432 - 248*d
-	if solo {
-		x = 370
-	}
-	l, v, c, r := throwBeat(i, t, solo)
-	return pose{foot: point{x + d*(-39*l+51*v-28*c+17*r), 514 - 8*v}, height: 302, dir: d,
-		tilt: -.155*l + .135*v + .045*r - .09*c, nod: .05 * (l - v - r), bend: .23*l + .2*c + .06*r, reach: point{9 * (v - l), -9 * (v + r)}}
-}
-func bagPoint(i int, t float64, solo bool) point {
-	p := catcher(i, t, solo)
-	l, v, _, _ := throwBeat(i, t, solo)
-	return p.wrist(104-194*l-6*v, -177+45*l-142*ease((v-.40)/.50))
-}
-func tossPose(i int, t float64, solo bool) (pose, int, point) {
-	p := catcher(i, t, solo)
-	l, v, _, _ := throwBeat(i, t, solo)
-	n := Climb + 10
-	if l > .57 {
-		n = Climb + 8
-	} else if v > .68 {
-		n = Climb + 11
-	}
-	p.height = 365
-	p.foot.y += 11
-	p.tilt *= .56
-	p.bend *= .55
-	// Lead with the hips. The hand swings low past the waist before
-	// accelerating upward to the fingertips, clear of the face.
-	lift := ease((v - .41) / .54)
-	hand := point{267 - 190*l + 43*lift, 157 + 69*l + 105*l*(1-l) - 101*lift}
-	return p, n, p.mark(hand.x, hand.y)
-}
-func flight(t float64, solo bool) (point, float64) { return trajectory(t, solo, bagPoint) }
-func trajectory(t float64, solo bool, palm func(int, float64, bool) point) (point, float64) {
-	j := min(3, int(t/tossPeriod))
-	from, to := j%2, 1-j%2
-	if solo {
-		from, to = 0, 0
-	}
-	start := float64(j) * tossPeriod
-	r := (t - start - release) / (catchTime - release)
-	if r <= 0 {
-		return palm(from, t, solo), 0
-	}
-	if r >= 1 {
-		return palm(to, t, solo), 0
-	}
-	a, b := palm(from, start+release, solo), palm(to, start+catchTime, solo)
-	p := a.to(b, r)
-	peak := [...]float64{183, 218, 161, 232}[j]
-	p.y -= 4 * peak * r * (1 - r)
-	if solo {
-		p.x += 52 * math.Sin(pi*r)
-	}
-	return p, 2 * pi * r * (1 - 2*float64(from))
-}
-func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
-	solo := len(s.Cast) == 1
-	socket := func(i int, t float64, solo bool) point {
-		var b point
-		if s.Cast[i][Climb] != nil {
-			_, _, b = tossPose(i, t, solo)
-		} else {
-			b = bagPoint(i, t, solo)
-		}
-		b.x += s.offset(i)
-		return b
-	}
-	b, angle := trajectory(t, solo, socket)
-	shade(c, b.x, 512, 15+b.y/20)
-	for i, f := range s.Cast {
-		p, n := catcher(i, t, solo), 13
-		if f[Climb] != nil {
-			p, n, _ = tossPose(i, t, solo)
-		} else if l, v, _, _ := throwBeat(i, t, solo); l > .5 {
-			n = 10
-		} else if v > .65 {
-			n = 16
-		}
-		p.foot.x += s.offset(i)
-		contact(c, point{p.foot.x, 514}, 84, 12, 0, .33)
-		p.paint(im, f[n])
-	}
-	u := math.Mod(t, tossPeriod) - release
-	if u > 0 && u < .17 {
-		for j := 1; j <= 3; j++ {
-			a, _ := trajectory(t-min(u, .032*float64(j)), solo, socket)
-			dot(c, []string{coral, gold, lemon}[j-1], a.x, a.y, float64(13-3*j)*(1-u/.17))
-		}
-	}
-	c.Push()
-	c.Translate(b.x, b.y)
-	// Compress the cloth briefly on contact, then let the hands absorb the catch.
-	impact := beat(u, catchTime-release, catchTime-release+.045, catchTime-release+.16)
-	c.Rotate(angle - .18)
-	c.Scale(1+.14*impact, 1-.2*impact)
-	c.SetHexColor(coral)
-	c.DrawRoundedRectangle(-25, -21, 50, 42, 12)
-	c.FillPreserve()
-	c.SetLineWidth(5)
-	c.SetHexColor(ink)
-	c.Stroke()
-	c.SetDash(4, 5)
-	line(c, lemon, 2.5, -17, -14, 17, -14)
-	line(c, lemon, 2.5, -17, 14, 17, 14)
-	star(c, 0, 0, 11, milk)
-	c.Pop()
 }

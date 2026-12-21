@@ -150,9 +150,9 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			p.nod = .052*plunge - .063*tip + .04*math.Sin(4*t+float64(i))
 			p.scoop = point{10*plunge + 9*tip, -29*lift + 10*plunge}
 			p = p.bounded()
-			hand = p.mark(225+p.scoop.x, 269+p.scoop.y)
+			hand = p.mark(248+p.scoop.x, 262+p.scoop.y)
 			if n == Scoop {
-				hand = p.mark(209, 315)
+				hand = p.mark(227, 313)
 			}
 			contact(c, point{p.foot.x, 472}, 87, 11, 0, .31)
 		}
@@ -167,14 +167,23 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			c.Translate(hand.x, hand.y)
 			c.Scale(d*(1-finish), 1-finish)
 			c.Rotate(angle)
-			bar(c, lemon, 8, 8, 0, 89, 0)
-			bar(c, col, 8, -14, -9, -14, 9)
+			bar(c, lemon, 8, -26, 0, 89, 0)
+			bar(c, col, 8, -26, -9, -26, 9)
 			shape(c, col, 4, 81, -8, 113, -16, 125, -8, 125, 8, 113, 16, 81, 8)
 			line(c, milk, 3, 91, -4, 113, -9)
 			if lift > .16 && tip < .72 && r < .52 {
 				oval(c, sandMid, 104, -13, 16*lift, 9*lift)
 			}
 			c.Pop()
+			// Both hands close over the handle; keep the blade in front.
+			p.fingers(im, f[n], hand, 18)
+			if f[Scoop] != nil {
+				near := p.mark(209+p.scoop.x, 270+p.scoop.y)
+				if n == Scoop {
+					near = p.mark(198, 316)
+				}
+				p.fingers(im, f[n], near, 20)
+			}
 		}
 	}
 

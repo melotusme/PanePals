@@ -23,74 +23,106 @@ func period(k int) float64 {
 	return 1.48
 }
 
-// Use the same joint for drawing the equipment and computing the endpoints
-// of each flight. Angles are local to the player, including the return shot.
-func (s *Stage) strike(i int, t float64) (pose, int, point, point) {
-	d := 1. - 2*float64(i)
-	x := 432 - 284*d + s.offset(i)
+func (s *Stage) origin(i int) (x, d float64) {
+	d = 1. - 2*float64(i)
+	x = 163
 	if len(s.Cast) == 1 {
-		x = 340 + s.offset(i)
+		x = 338
 	}
+	if i == 1 {
+		x = W - x
+	}
+	return x + s.offset(i), d
+}
+func (s *Stage) player(c *gg.Context, i int, a stancePose) {
+	x, d := s.origin(i)
+	shade(c, x, ground+2, 92)
+	c.Push()
+	c.Translate(x, ground)
+	c.Scale(d, 1)
+	a.draw(c, s.costumes[i], s.Kind)
+	c.Pop()
+}
+func (a stancePose) racketHead() point { return a.hand.add(point{110, 0}.turn(a.bat)) }
+
+// Time is relative to contact. Forehand preparation, a high return and
+// follow-through use one continuous shoulder/elbow/wrist chain.
+func badminton(u float64) stancePose {
+	wind := beat(u, -.56, -.22, 0)
+	hit := beat(u, -.22, 0, .32)
+	follow := beat(u, 0, .24, .62)
+	rise := beat(u, -.13, .01, .24)
+	a := stancePose{hip: point{-21*wind + 24*hit + 28*follow, -102 + 20*wind - 22*rise + 17*follow},
+		lean: -.15*wind + .08*hit + .16*follow, gaze: -.15 - .16*wind + .14*follow}
+	a.back = point{-41, -19 - 33*rise - 15*follow}
+	a.backAngle = .37*rise + .42*follow
+	a.front = point{46 + 27*hit + 33*follow, -19 - 17*rise}
+	a.hand = point{97 - 34*wind + 24*hit + 14*follow, -186 - 39*wind - 67*hit + 62*follow}
+	a.free = point{46 + 7*wind - 109*hit - 77*follow, -119 - 23*wind + 8*hit - 20*follow}
+	a.bat = -.97 - .65*wind + .28*hit + 1.27*follow
+	a.open = .2
+	return a
+}
+
+// With the supporting foot planted, open the other knee to the side and
+// lift the instep. The shoe stays almost flat beneath the feathered base.
+func featherKick(u float64) stancePose {
+	load := beat(u, -.63, -.36, -.12)
+	knee := beat(u, -.42, -.08, .41)
+	tap := beat(u, -.15, .06, .38)
+	recover := beat(u, .18, .43, .65)
+	a := stancePose{hip: point{-14 - 13*knee, -109 + 14*load + 9*recover - 5*tap},
+		lean: -.09*knee + .09*load, gaze: .15 + .19*knee - .3*recover}
+	a.back = point{-32, -19}
+	a.front = point{27 + 25*knee + 26*tap, -19 - 49*knee - 41*tap}
+	a.frontAngle = -.27*knee + .16*tap
+	a.free = point{62 - 35*knee, -141 - 38*knee}
+	a.hand = point{-72 - 67*knee, -127 - 56*knee + 18*load}
+	a.open = .82
+	return a
+}
+
+// Football uses a trailing heel, a forward swing through the ball and
+// a long follow-through. Unlike the instep tap, the toe points down.
+func footballKick(u float64) stancePose {
+	wind := beat(u, -.58, -.23, 0)
+	kick := beat(u, -.23, .092, .52)
+	follow := beat(u, 0, .19, .52)
+	a := stancePose{hip: point{-8 + 29*kick, -102 + 12*wind - 9*kick}, lean: .25*wind - .19*kick, gaze: .31 - .2*follow}
+	a.back = point{-14, -19}
+	a.front = point{36 - 107*wind + 68*kick, -19 - 62*wind - 19*kick - 41*follow}
+	a.frontAngle = .82*wind + .15*kick - .4*follow
+	a.free = point{74 + 33*wind - 33*kick, -124 - 40*wind - 52*kick}
+	a.hand = point{-70 - 36*wind + 138*kick, -124 - 28*wind + 19*kick}
+	a.open = .44
+	return a
+}
+func (s *Stage) shot(i int, t float64) (stancePose, point) {
+	x, d := s.origin(i)
 	span := period(s.Kind)
-	phase := t / span
-	if len(s.Cast) == 2 {
-		phase = (phase - float64(i)) / 2
+	cycle := span * float64(len(s.Cast))
+	u := math.Remainder(t-float64(i)*span, cycle)
+	if len(s.Cast) == 1 {
+		u *= 1.14
 	}
-	u := (phase - math.Round(phase)) * span
-	if len(s.Cast) == 2 {
-		u *= 2
+	var a stancePose
+	var contact point
+	switch s.Kind {
+	case Badminton:
+		a = badminton(u)
+		contact = a.racketHead()
+	case Jianzi:
+		a = featherKick(u)
+		contact = a.front.add(point{18, -13}.turn(a.frontAngle))
+	case Football:
+		a = footballKick(u)
+		contact = a.front.add(point{69, 3}.turn(a.frontAngle))
 	}
-	wind := beat(u, -.48, -.21, -.02)
-	snap := beat(u, -.19, .035, .37)
-	settle := beat(u, .13, .33, .53)
-	p := pose{dir: d, height: 336, foot: point{x + d*(35*snap-18*wind), 524}, bend: .19*wind + .13*settle, tilt: -.07*wind + .075*snap, nod: .05 * math.Cos(4*t)}
-	n := 12
-	extra := s.Cast[i][Climb] != nil
-	if extra {
-		n = Climb + 10
-	}
-	if s.Kind == Badminton {
-		p.foot.y -= 43 * beat(u, -.22, 0, .24)
-		p.reach = point{8 * snap, -9 * wind}
-		p.nod = .045 * math.Cos(2*pi*phase)
-		hand := p.local(78, -191)
-		if extra {
-			hand = p.wrist(68, -198)
-		}
-		a := -.86 - .54*wind + .47*snap + .92*beat(u, .035, .19, .52)
-		tip := hand.add(point{d * 110 * math.Cos(a), 110 * math.Sin(a)})
-		return p, n, hand, tip
-	}
-	// Raise the knee before extending the leading foot, then land on both feet.
-	p.tilt = .09*wind - .095*snap
-	toe := p.local(111, -56)
-	if extra {
-		// Move the weight to the support leg before lifting the knee.
-		n = Climb + 2
-		transfer := ease((u+.57)/.29) - ease((u-.32)/.26)
-		x -= d * 12 * transfer
-		if u > -.29 && u < .32 {
-			n = Climb + 1
-		}
-		p = pinned(x+d*(16*snap-8*wind), 516, 357, d, p.tilt, 120, 341)
-		p.nod = .05 * math.Cos(2*pi*phase)
-		p.bend = .13*wind + .09*settle
-		if n == Climb+1 {
-			p.shin = .63 * beat(u, -.18, .04, .29)
-			if s.Kind == Football {
-				p.shin *= 1.28
-			}
-			shoe := edge(s.Cast[i][n], 188, 273, 258, 313, true, point{235, 290})
-			shoe = point{223, 235}.add(point{shoe.x - 223, shoe.y - 235}.turn(-p.shin))
-			toe = p.mark(shoe.x, shoe.y)
-		}
-	}
-	if s.Kind == Football {
-		toe = toe.add(point{d * 31, 4})
-	} else {
-		toe.y -= 9
-	}
-	return p, n, point{}, toe
+	// Shift the weight while tracking the other player’s return.
+	rest := ease((math.Abs(u) - .4) / .24)
+	a.hip.y += rest * 4 * math.Cos(2*pi*t/span)
+	a.gaze -= rest * .14 * math.Sin(pi*math.Abs(u)/span)
+	return a, a.world(contact, x, d)
 }
 func racket(c *gg.Context, hand, tip point) {
 	c.Push()
@@ -157,18 +189,17 @@ func (s *Stage) court(t float64) *image.RGBA {
 		return im
 	}
 	span := period(s.Kind)
+	// Show the backswing before the first strike. Begin on the last
+	// incoming shot so the cycle wraps without an extra wait.
+	t = math.Mod(t+span*6-.54, span*6)
 	j := int(t / span)
 	u := t/span - float64(j)
 	from, to := j%len(s.Cast), (j+1)%len(s.Cast)
-	_, _, _, a := s.strike(from, float64(j)*span)
-	_, _, _, b := s.strike(to, float64(j+1)*span)
-	for i, f := range s.Cast {
-		p, n, hand, tip := s.strike(i, t)
-		contact(c, point{p.foot.x, 519}, 87, 11, 0, .31)
-		p.paint(im, f[n])
-		if s.Kind == Badminton {
-			racket(c, hand, tip)
-		}
+	_, a := s.shot(from, float64(j)*span)
+	_, b := s.shot(to, float64(j+1)*span)
+	for i := range s.Cast {
+		pose, _ := s.shot(i, t)
+		s.player(c, i, pose)
 	}
 	dx := b.x - a.x
 	r := u
@@ -180,11 +211,11 @@ func (s *Stage) court(t float64) *image.RGBA {
 		p.x += 152 * math.Sin(pi*u)
 		dx = 152 * pi * math.Cos(pi*u)
 	}
-	peak := float64(249 + 31*(j%3))
+	peak := float64(225 + 26*(j%3))
 	angle := .24 * math.Sin(2*pi*u)
 	switch s.Kind {
 	case Badminton:
-		peak = 128 + float64(j%3)*19
+		peak = 83 + float64(j%3)*13
 		if len(s.Cast) > 1 {
 			dx *= 1.55 - 1.1*u
 		}
@@ -195,7 +226,7 @@ func (s *Stage) court(t float64) *image.RGBA {
 		if j%3 == 0 {
 			// A lower pass travels in two arcs, losing energy on the bounce.
 			const bounce = .56
-			const turf = 520 - 33
+			const turf = ground - 33
 			if u < bounce {
 				p.y = mix(a.y, turf, u/bounce) - 740*u*(bounce-u)
 			} else {

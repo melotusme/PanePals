@@ -41,6 +41,7 @@ const (
 
 type Stage struct {
 	airTime     float64
+	costumes    []wardrobe
 	Cast        Cast
 	Kind, width int
 	back, front *image.RGBA
@@ -113,6 +114,12 @@ func shade(c *gg.Context, x, y, w float64) {
 }
 func New(kind int, cast Cast) *Stage {
 	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
+	if Sport(kind) {
+		for _, f := range cast {
+			s.costumes = append(s.costumes, wardrobeFor(f))
+		}
+		return s
+	}
 	c := gg.NewContextForRGBA(s.back)
 	f := gg.NewContextForRGBA(s.front)
 	switch kind {

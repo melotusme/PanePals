@@ -26,7 +26,7 @@ func beat(t, start, peak, end float64) float64 {
 type pose struct {
 	foot                                point
 	height, dir, tilt, nod, bend, plant float64
-	kick, shin                          float64
+	kick                                float64
 	reach, scoop                        point
 }
 
@@ -81,22 +81,6 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 			x, y := (cs*dx+sn*dy)*p.dir, cs*dy-sn*dx
 			if y > 19+p.kick || y < -425 || x < -225 || x > 225 {
 				continue
-			}
-			// The climbing atlas separates the raised shoe from the support
-			// leg. Rotate the shin about the knee, blending into the thigh.
-			if p.shin != 0 && x > 3 && y > -185 {
-				dx, dy := x-42, y+127
-				// Preserve the upper thigh and the support leg by tapering
-				// the angular displacement to zero on either side of the shin.
-				a := math.Atan2(dy, dx)
-				if a > -.6 && a < 2.05 {
-					r := math.Hypot(dx, dy)
-					v := pi/2 - p.shin
-					w := min(clamp((a+.6)/(v+.6)), clamp((2.05-a)/(2.05-v)))
-					a += p.shin * w * ease(r/32) * ease((102-r)/24)
-					y, x = math.Sincos(a)
-					x, y = 42+x*r, -127+y*r
-				}
 			}
 			// Reach for the pavement with the trailing foot only. The
 			// supporting foot, waist and both grips stay on the scooter.
@@ -178,22 +162,41 @@ func duet(dst *image.RGBA, cast Cast, pivot point, height, bend, sway, open floa
 			if open > .087 {
 				n++
 			}
-			y := pivot.y - height*(.54-.115*bend)
-			x := pivot.x
 			palm := edge(f[n], 254, 94, 360, 187, true, point{313, 141})
-			anchor := palm.x - 6
+			// Meet at the palm, not the tips of the outstretched fingers.
+			// Scale about this shared grip so differently drawn soles reach
+			// the same trampoline at touchdown without moving either wrist.
+			palm.x -= 25
 			if len(cast) == 1 {
-				anchor = 181
+				palm.x = 181
 			}
-			p := pinned(x, y, 1.18*height, d, open*.34+d*sway*.68, anchor, palm.y)
-			p.bend = min(.24, bend*.4)
-			p.foot.y -= 48 * p.bend * p.height / 416
-			if bend > 0 {
-				sole := edge(f[n], 30, 228, 333, 361, false, point{181, 334})
-				p.foot.y += bend * (pivot.y - p.mark(sole.x, sole.y).y)
+			sole := edge(f[n], 30, 228, 333, 361, false, point{181, 334})
+			tilt := open*.34 + d*sway*.68
+			crouch := min(.24, bend*.4)
+			h := 1.18 * height
+			down := point{(sole.x - palm.x) * d, sole.y - palm.y - 48*crouch}.turn(tilt * d)
+			distance := height * (.54 - .115*bend)
+			if down.y > 0 {
+				grounded := min(height*1.28, max(height*1.05, distance*416/down.y))
+				h = mix(grounded, h, ease(open/.087))
 			}
+			p := pinned(pivot.x, pivot.y-distance, h, d, tilt, palm.x, palm.y)
+			p.bend = crouch
+			p.foot.y -= 48 * crouch * h / 416
 			p.nod = -.05*open - .33*d*sway
-			p.paint(dst, f[n])
+			if len(cast) == 1 {
+				p.paint(dst, f[n])
+				continue
+			}
+			// Hide spread fingertips behind the opposite palm. The second
+			// hand covers only the inside of the first, keeping both cuffs.
+			clip := dst.Bounds()
+			if i == 0 {
+				clip.Max.X = int(pivot.x + height*.044)
+			} else {
+				clip.Min.X = int(pivot.x - height*.022)
+			}
+			p.paint(dst.SubImage(clip).(*image.RGBA), f[n])
 			continue
 		}
 		p := pose{height: height, dir: d, bend: bend, tilt: open + d*sway, nod: -.55*open - .7*d*sway}

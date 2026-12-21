@@ -205,8 +205,9 @@ var sports = []activity{
 }
 
 type preferences struct {
-	Mode    int
-	SnapOff bool
+	Mode     int
+	SnapOff  bool
+	Position play.Position
 }
 
 var options = preferences{Mode: 2}
@@ -337,6 +338,9 @@ func findEdge(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 				f, delta = k.Drop(rim, petBox, image.Pt(int(drop.x), int(drop.y)))
 			}
 			box := k.Frame(r, work, int(p.h), f)
+			if k.Court() && !box.Empty() {
+				box = options.Position.Place(box, r.Intersect(work), false)
+			}
 			if box.Empty() || delta > limit || best != nil && delta == limit {
 				continue
 			}
@@ -468,15 +472,32 @@ func (s *show) follow() bool {
 	if pid != a.owner {
 		return false
 	}
-	frame := a.Frame(box, monitor(a.hwnd).Work.box(), int(s.actors[0].h), a.fraction)
+	work := monitor(a.hwnd).Work.box()
+	frame := a.Frame(box, work, int(s.actors[0].h), a.fraction)
 	if frame.Empty() {
 		return false
+	}
+	s.bounds = box.Intersect(work)
+	if a.Court() || s.adjusted {
+		frame = options.Position.Place(frame, s.bounds, false)
 	}
 	s.pos = pt{int32(frame.Min.X), int32(frame.Min.Y)}
 	s.size = pt{int32(frame.Dx()), int32(frame.Dy())}
 	return true
 }
+func (s *show) releaseDrag() {
+	// A single docked pet detaches into the ordinary drag handler, which still owns capture.
+	if !s.movable() || active != s.actors[0] {
+		return
+	}
+	active = nil
+	u("ReleaseCapture")
+	if moved {
+		savePlay()
+	}
+}
 func (s *show) leave() {
+	s.releaseDrag()
 	if s.scene.Kind >= play.Fly && s.scene.Kind <= play.Garden {
 		stopShow()
 		return
@@ -512,6 +533,35 @@ type show struct {
 	scene     *play.Stage
 	start     time.Time
 	pos, size pt
+	bounds    image.Rectangle
+	adjusted  bool
+}
+
+func (s *show) movable() bool {
+	return !s.automated && (len(s.actors) == 2 || play.Sport(s.scene.Kind)) &&
+		(s.scene.Kind < play.Fly || s.scene.Kind > play.Garden)
+}
+func (s *show) positionFree() {
+	frame := image.Rectangle{Min: image.Pt(int(s.pos.x), int(s.pos.y))}
+	frame.Max = frame.Min.Add(image.Pt(int(s.size.x), int(s.size.y)))
+	at := options.Position.Place(frame, s.bounds, true).Min
+	s.pos = pt{int32(at.X), int32(at.Y)}
+}
+func (s *show) reposition() {
+	s.adjusted = true
+	if s.edge == nil {
+		s.positionFree()
+	} else if !s.follow() {
+		stopShow()
+		return
+	}
+	// Both performers are pixels on one layered HWND. Move the entire
+	// surface between timer ticks without recreating the scene or its clock.
+	u("SetWindowPos", s.actors[0].hwnd, 0, uintptr(s.pos.x), uintptr(s.pos.y), 0, 0, 21)
+}
+func (s *show) dragTo(at pt) {
+	options.Position.Drag(image.Pt(int(at.x), int(at.y)), image.Pt(int(s.size.x), int(s.size.y)), s.bounds, s.edge == nil)
+	s.reposition()
 }
 
 var current *show
@@ -539,7 +589,10 @@ func begin(actors []*pet, kind int, edge *target, automated bool) {
 		cast = append(cast, frames[other.idx])
 		u("ShowWindow", other.hwnd, 0)
 	}
-	current = &show{edge, automated, actors, play.New(kind, cast), time.Now(), pt{x, y}, pt{w, h}}
+	current = &show{edge: edge, automated: automated, actors: actors, scene: play.New(kind, cast), start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
+	if edge == nil && (len(actors) == 2 || play.Sport(kind)) {
+		current.positionFree()
+	}
 	if automated {
 		transparent(p, true)
 	}
@@ -571,6 +624,7 @@ func stopShow() {
 	if current == nil {
 		return
 	}
+	current.releaseDrag()
 	actors := current.actors
 	if current.automated {
 		transparent(actors[0], false)
@@ -812,6 +866,14 @@ func (p *pet) menu() {
 			add(games, uintptr(20+i), v, false)
 		}
 	}
+	positions := group(m, "互动位置")
+	for i, name := range []string{"顶部", "中部", "底部"} {
+		height := options.Position.Height
+		add(positions, uintptr(94+i), name, height != nil && *height == float64(i)/2 || height == nil && i == 2)
+	}
+	if current != nil && current.movable() {
+		add(m, 97, "结束互动", false)
+	}
 	strategies := group(m, "随机编排 · "+modeNames[options.Mode])
 	add(strategies, 70, "随机演一场", false)
 	for i, name := range modeNames {
@@ -847,7 +909,21 @@ func (p *pet) menu() {
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
-	p.handleMenu(cmd, actors)
+	if cmd >= 94 && cmd <= 96 {
+		ratio := float64(cmd-94) / 2
+		options.Position.Height = &ratio
+		if current != nil && current.movable() {
+			current.reposition()
+		}
+		savePlay()
+		return
+	}
+	if cmd != 0 {
+		stopShow()
+	}
+	if cmd != 97 {
+		p.handleMenu(cmd, actors)
+	}
 }
 
 func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
@@ -966,7 +1042,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			schedule()
 			if current != nil {
 				if current.actors[0] == p {
-					if current.edge == nil {
+					if current.edge == nil && !current.movable() {
 						current.leave()
 						return 0
 					}
@@ -978,6 +1054,9 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			dragChoices = append([]activity{}, edges...)
 			rand.Shuffle(len(dragChoices), func(i, j int) { dragChoices[i], dragChoices[j] = dragChoices[j], dragChoices[i] })
 			base = p.pos
+			if current != nil && current.movable() {
+				base = current.pos
+			}
 			moved = false
 			u("GetCursorPos", ptr(&anchor))
 			u("SetCapture", hwnd)
@@ -987,7 +1066,12 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 				var cur pt
 				u("GetCursorPos", ptr(&cur))
 				dx, dy := cur.x-anchor.x, cur.y-anchor.y
-				if dx*dx+dy*dy > 12 {
+				if moved || dx*dx+dy*dy > 12 {
+					if current != nil && current.movable() {
+						moved = true
+						current.dragTo(pt{base.x + dx, base.y + dy})
+						return 0
+					}
 					if current != nil {
 						stopShow()
 						base = pt{anchor.x - p.w/2, anchor.y - p.h/2}
@@ -1005,6 +1089,10 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		case 0x202:
 			if active == p {
+				if current != nil && current.movable() && moved {
+					current.releaseDrag()
+					return 0
+				}
 				link := candidate
 				hideHint()
 				active = nil
@@ -1036,6 +1124,13 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x215:
+			if active == p && current != nil && current.movable() {
+				active = nil
+				if moved {
+					savePlay()
+				}
+				return 0
+			}
 			if active == p {
 				hideHint()
 				active = nil
@@ -1045,7 +1140,9 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x205:
-			stopShow()
+			if current != nil && !current.movable() {
+				stopShow()
+			}
 			p.menu()
 			return 0
 		case 0x10:

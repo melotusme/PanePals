@@ -13,6 +13,34 @@ final class Playground: NSImageView {
   private var automated = false
   private var nextFollow = 0.0
   private var startDrag: NSPoint?
+  private var dragFrame = CGRect.zero
+  private var movedGroup = false
+  private var sport = false
+  private var movesAsGroup: Bool { !leaving && (actors.count > 1 || sport) }
+  private func positionFree(in work: CGRect) {
+    let frame = panel.frame
+    var pos = frame.origin
+    if prefs.object(forKey: "courtHeightFraction") != nil {
+      pos.y = work.minY + max(0, work.height - frame.height) * CourtHeight.saved
+    }
+    if prefs.object(forKey: "groupWidthFraction") != nil {
+      pos.x =
+        work.minX + max(0, work.width - frame.width)
+        * CGFloat(prefs.double(forKey: "groupWidthFraction"))
+    }
+    panel.setFrameOrigin(pos)
+  }
+  func setCourtHeight(_ value: CGFloat) {
+    guard playing, movesAsGroup else { return }
+    if dock == nil, let work = panel.screen?.visibleFrame {
+      positionFree(in: work)
+      return
+    }
+    guard dock?.rim.court == true else { return }
+    dock?.fraction = value
+    nextFollow = 0
+    follow(ProcessInfo.processInfo.systemUptime)
+  }
   func follow(_ now: Double) {
     guard let target = dock, let pet = actors.first, now >= nextFollow else { return }
     nextFollow = now + 0.08
@@ -24,6 +52,7 @@ final class Playground: NSImageView {
       stop()
       return
     }
+    dock?.host = host
     if panel.frame != rect { panel.setFrame(rect, display: false) }
   }
   func leave() {
@@ -48,16 +77,85 @@ final class Playground: NSImageView {
   }
   required init?(coder: NSCoder) { fatalError() }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func mouseDown(with event: NSEvent) { startDrag = NSEvent.mouseLocation }
-  override func mouseDragged(with event: NSEvent) {
-    guard let origin = startDrag, let pet = actors.first, dock != nil else { return }
+  // Poll the visible frame instead of monitoring other apps' mouse events.
+  // While dragging, retain capture even when the actor moves out from under the pointer.
+  private func updateHitTesting(_ bytes: Data, width: Int, crop: Int) {
+    guard movesAsGroup, !automated, actors.first?.panel.ignoresMouseEvents == false,
+      startDrag == nil
+    else { return }
     let pos = NSEvent.mouseLocation
-    if hypot(pos.x - origin.x, pos.y - origin.y) > 6 { controller.director.preview(pet, at: pos) }
+    let view = panel.frame
+    let imageWidth = dock?.rim.vertical == true ? 432 : width
+    let scale = min(view.width / CGFloat(imageWidth), view.height / 576)
+    guard scale > 0 else { return }
+    let x = Int(floor((pos.x - view.midX) / scale + CGFloat(imageWidth) / 2))
+    let y = Int(floor((view.midY - pos.y) / scale + 288))
+    let pass =
+      !(0..<imageWidth).contains(x) || !(0..<576).contains(y)
+      || bytes[4 * (y * width + crop + x) + 3] < 24
+    if panel.ignoresMouseEvents != pass { panel.ignoresMouseEvents = pass }
+  }
+  override func mouseDown(with event: NSEvent) {
+    startDrag = NSEvent.mouseLocation
+    dragFrame = panel.frame
+    movedGroup = false
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard let origin = startDrag, let pet = actors.first else { return }
+    let pos = NSEvent.mouseLocation
+    let dx = pos.x - origin.x
+    let dy = pos.y - origin.y
+    guard movedGroup || hypot(dx, dy) > 6 else { return }
+    guard movesAsGroup else {
+      if dock != nil { controller.director.preview(pet, at: pos) }
+      return
+    }
+    movedGroup = true
+    let desired = dragFrame.offsetBy(dx: dx, dy: dy)
+    if var anchor = dock {
+      let clip = anchor.host.rect.intersection(anchor.host.work)
+      guard !clip.isEmpty else { return }
+      if anchor.rim.court {
+        guard let f = CourtHeight.fraction(desired.minY, frameHeight: panel.frame.height, in: clip)
+        else { return }
+        anchor.fraction = f
+      } else {
+        // Pairs docked on an edge slide together along it.
+        let f =
+          anchor.rim.vertical
+          ? (desired.midY - clip.minY) / clip.height : (desired.midX - clip.minX) / clip.width
+        anchor.fraction = min(1, max(0, f))
+      }
+      guard let frame = anchor.frame(anchor.host, pet) else { return }
+      dock = anchor
+      panel.setFrame(frame, display: false)
+    } else if let work = NSScreen.screens.first(where: { $0.frame.contains(pos) })?.visibleFrame {
+      panel.setFrameOrigin(
+        NSPoint(
+          x: max(work.minX, min(work.maxX - desired.width, desired.minX)),
+          y: max(work.minY, min(work.maxY - desired.height, desired.minY))))
+    }
   }
   override func mouseUp(with event: NSEvent) {
     defer {
       startDrag = nil
       controller.director.cancel()
+    }
+    guard startDrag != nil else { return }
+    if movedGroup {
+      if let anchor = dock, anchor.rim.court {
+        CourtHeight.saved = anchor.fraction
+      } else if dock == nil, let work = panel.screen?.visibleFrame {
+        let frame = panel.frame
+        if let f = CourtHeight.fraction(frame.minY, frameHeight: frame.height, in: work) {
+          CourtHeight.saved = f
+        }
+        if work.width > frame.width {
+          let f = (frame.minX - work.minX) / (work.width - frame.width)
+          prefs.set(Double(min(1, max(0, f))), forKey: "groupWidthFraction")
+        }
+      }
+      return
     }
     if let origin = startDrag, let pet = actors.first, dock != nil {
       let pos = NSEvent.mouseLocation
@@ -77,6 +175,7 @@ final class Playground: NSImageView {
   func stop() {
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
+    startDrag = nil
     dock = nil
     leaving = false
     controller.director.schedule()
@@ -143,6 +242,7 @@ final class Playground: NSImageView {
     do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
   }
   func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
+    startDrag = nil
     let previous = panel.frame
     let continuing = (15...17).contains(kind) && playing
     if continuing {
@@ -199,10 +299,12 @@ final class Playground: NSImageView {
       let x = max(screen.minX, min(screen.maxX - w, previous.midX - w / 2))
       panel.setFrame(NSRect(x: x, y: previous.minY, width: w, height: w / 1.5), display: false)
     }
+    sport = Rim.sports.contains(kind)
+    if !leaving && target == nil && (team.count > 1 || sport) { positionFree(in: bounds) }
     panel.level = first.panel.level
     panel.alphaValue = first.panel.alphaValue
     panel.ignoresMouseEvents =
-      automated || first.panel.ignoresMouseEvents || target?.rim.court == true
+      automated || first.panel.ignoresMouseEvents
     actors = team
     renderer = p
     // Wait for the first complete frame before hiding the original pet windows.
@@ -254,6 +356,7 @@ final class Playground: NSImageView {
               to: CGRect(x: kind == 10 || kind == 22 ? 432 : 0, y: 0, width: 432, height: 576))
               ?? cg)
             : cg
+          self.updateHitTesting(bytes, width: width, crop: kind == 10 || kind == 22 ? 432 : 0)
           self.image = NSImage(
             cgImage: display, size: NSSize(width: display.width, height: display.height))
           if count == 0 {

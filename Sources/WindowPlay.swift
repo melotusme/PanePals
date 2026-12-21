@@ -1,6 +1,18 @@
 import Cocoa
 
 enum Side { case left, right, top, bottom }
+enum CourtHeight {
+  // Fraction of free vertical travel, measured from the bottom in AppKit.
+  static var saved: CGFloat {
+    get { min(1, max(0, CGFloat(prefs.double(forKey: "courtHeightFraction")))) }
+    set { prefs.set(Double(newValue), forKey: "courtHeightFraction") }
+  }
+  static func fraction(_ y: CGFloat, frameHeight: CGFloat, in clip: CGRect) -> CGFloat? {
+    let travel = clip.height - frameHeight
+    guard travel > 0 else { return nil }
+    return min(1, max(0, (y - clip.minY) / travel))
+  }
+}
 struct Rim {
   let side: Side
   let inside: Bool
@@ -29,7 +41,8 @@ struct Rim {
     if court {
       let h = min(clip.height, clip.width / 1.5, max(height * 1.7, clip.width / 6))
       guard h >= 96, clip.width <= h * 6 + 0.01 else { return nil }
-      return CGRect(x: clip.minX, y: clip.minY, width: clip.width, height: h)
+      return CGRect(
+        x: clip.minX, y: clip.minY + (clip.height - h) * fraction, width: clip.width, height: h)
     }
     let free: CGFloat
     switch side {
@@ -111,9 +124,9 @@ struct HostWindow {
 extension CGRect { fileprivate var area: CGFloat { isNull ? 0 : width * height } }
 
 struct DockTarget {
-  let host: HostWindow
+  var host: HostWindow
   let rim: Rim
-  let fraction: CGFloat
+  var fraction: CGFloat
   let pinned: Bool
   let impact: Bool
   func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
@@ -132,7 +145,9 @@ struct DockTarget {
       let at = drop ?? CGPoint(x: clip.midX, y: clip.midY)
       for rim in rims {
         let fraction =
-          rim.vertical ? (at.y - clip.minY) / clip.height : (at.x - clip.minX) / clip.width
+          rim.court
+          ? CourtHeight.saved
+          : (rim.vertical ? (at.y - clip.minY) / clip.height : (at.x - clip.minX) / clip.width)
         let delta = drop == nil ? 0 : rim.distance(at, box, clip)
         guard delta < distance else { continue }
         let target = DockTarget(
@@ -143,7 +158,7 @@ struct DockTarget {
         case .left: contact.x = clip.minX + 1
         case .right: contact.x = clip.maxX - 1
         case .top: contact.y = clip.maxY - 1
-        case .bottom: contact.y = clip.minY + 1
+        case .bottom: contact.y = rim.court ? rect.midY : clip.minY + 1
         }
         guard
           !covered.contains(where: {
@@ -354,6 +369,14 @@ final class Director {
     for (k, name) in zip(Rim.sports, Rim.sportNames) {
       games.addItem(Item(name) { self.game(k, team) })
     }
+    let height = menu.group("互动位置")
+    for (name, value): (String, CGFloat) in [("顶部", 1), ("中部", 0.5), ("底部", 0)] {
+      height.addItem(
+        Item(name, CourtHeight.saved == value) {
+          CourtHeight.saved = value
+          controller.playground.setCourtHeight(value)
+        })
+    }
     let settings = menu.group("随机编排 · " + Self.strategies[mode])
     settings.addItem(Item("随机演一场") { self.random(team, auto: false) })
     for (i, label) in Self.strategies.enumerated() {
@@ -379,8 +402,12 @@ func verifyRims() {
   }
   for k in Rim.sports {
     for rect in [host, work] {
-      let b = Rim.sport(k).frame(rect, in: work, height: 172, fraction: 0.5)!
-      precondition(b.width == rect.width && rect.contains(b) && b.minY == rect.minY)
+      for f: CGFloat in [0, 0.33, 0.5, 1] {
+        let b = Rim.sport(k).frame(rect, in: work, height: 172, fraction: f)!
+        precondition(b.width == rect.width && rect.contains(b))
+        let restored = CourtHeight.fraction(b.minY, frameHeight: b.height, in: rect)!
+        precondition(abs(restored - f) < 0.00001)
+      }
     }
   }
 }
