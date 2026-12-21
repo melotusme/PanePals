@@ -249,6 +249,7 @@ final class Bubble: NSView {
 }
 final class TerminalAlerts {
   var showing: Bool { panel.isVisible }
+  var occupied: NSRect? { showing ? panel.frame : nil }
   private var rex: Process?, herdr: Process?
   private var poll: Timer?
   private let claude = ClaudeWatcher()

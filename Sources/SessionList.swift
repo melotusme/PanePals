@@ -69,11 +69,35 @@ struct SessionList: View {
     let data = results
     VStack(spacing: 10) {
       HStack {
-        Text("会话").font(.title2.bold())
+        Button {
+          center.collapse()
+        } label: {
+          Image(systemName: "chevron.left")
+        }
+        .buttonStyle(.plain).help("收起到桌宠上方")
+        Text("全部会话").font(.headline)
         Text(String(center.book.rows.count)).foregroundStyle(.secondary)
         Spacer()
+        if center.removed != nil { Button("撤销移除") { center.undo() } }
         Toggle("接收新活动", isOn: Binding(get: { center.tracking }, set: { _ in center.toggle() }))
           .toggleStyle(.switch).controlSize(.small)
+      }
+      if let row = center.selected {
+        HStack {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(row.label).font(.body.weight(.medium)).lineLimit(3).textSelection(.enabled)
+            Text(row.agent + " · " + row.status).font(.caption).foregroundStyle(.secondary)
+          }
+          Spacer()
+          if let link = row.threadURL {
+            Button("在 Codex 打开") { NSWorkspace.shared.open(link) }
+          }
+          Button {
+            center.selected = nil
+          } label: {
+            Image(systemName: "xmark")
+          }.buttonStyle(.plain)
+        }.padding(9).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
       }
       HStack {
         TextField("搜索会话或 Agent", text: $query).textFieldStyle(.roundedBorder)
@@ -134,7 +158,8 @@ struct SessionList: View {
                 } label: {
                   Image(systemName: "trash").frame(width: 26, height: 28).contentShape(Rectangle())
                 }.buttonStyle(.borderless).help("仅从 PanePals 移除").accessibilityLabel("移除会话")
-              }.padding(.vertical, 9).padding(.horizontal, 4)
+              }.padding(.vertical, 9).padding(.horizontal, 4).contentShape(Rectangle()).onTapGesture
+              { center.selected = center.book.rows[row.id] }
               Divider()
             }
           }

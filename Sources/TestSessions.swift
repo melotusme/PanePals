@@ -1,6 +1,28 @@
-import Foundation
+import Cocoa
 
 func testSessions() {
+  let point = CGPoint(x: 40, y: -80)
+  precondition(PetGesture.offset(point, mode: .shift, horizontal: false) == CGPoint(x: 0, y: -80))
+  precondition(PetGesture.offset(point, mode: .option, horizontal: true) == CGPoint(x: 10, y: -20))
+  precondition(PetGesture.offset(point, mode: .control, horizontal: true) == .zero)
+  precondition(PetGesture.offset(point, mode: .command, horizontal: true) == point)
+  precondition(PetMode([.control, .shift]) == .control && PetMode(.command) == .command)
+  precondition(
+    PetGesture.arc(0) == 0 && PetGesture.arc(1) == 0 && abs(PetGesture.arc(0.5) - 1) < 0.001)
+  let screen = NSRect(x: -1200, y: 20, width: 1200, height: 760)
+  let pet = NSRect(x: -160, y: 60, width: 154, height: 170)
+  let size = NSSize(width: 288, height: 148)
+  let above = SessionCenter.position(pet, size, screen, nil)
+  precondition(screen.contains(above) && above.minY > pet.maxY)
+  let moved = SessionCenter.position(pet, size, screen, above)
+  precondition(!above.intersects(moved) && screen.contains(moved))
+  let top = pet.offsetBy(dx: 0, dy: 540)
+  precondition(SessionCenter.position(top, size, screen, nil).maxY < top.minY)
+  let sample = ["done", "working", "blocked", "error"].enumerated().map { i, state in
+    Conversation("Codex", String(i), "同名", state, "one", Int64(i))
+  }
+  precondition(SessionCenter.recent(sample).map(\.state) == ["blocked", "working", "error"])
+  precondition(sample[0].threadURL == nil)
   var book = SessionBook()
   var a = Conversation("Codex", "alpha", "会话 A", "working", "first", 10)
   book.accept(a)

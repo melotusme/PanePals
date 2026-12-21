@@ -48,6 +48,7 @@ final class Pet: NSImageView {
   var greetAfter = 0.0
   var queue: [(Int, Double)] = []
   var next: Double = 0, surprise: Double = 0
+  let gesture = PetGesture()
   var walk = 0, direction = 1
   var key: String { "pet." + packs[index].id }
   var visible: Bool { !prefs.bool(forKey: key + "Hidden") }
@@ -72,6 +73,7 @@ final class Pet: NSImageView {
   required init?(coder: NSCoder) { fatalError() }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   func resize(reset: Bool) {
+    gesture.cancel(self)
     let h = min(CGFloat(prefs.integer(forKey: "size")), NSScreen.main!.visibleFrame.height - 26)
     let w = h * 192 / 208
     let screen = NSScreen.main!.visibleFrame
@@ -115,7 +117,7 @@ final class Pet: NSImageView {
     }
   }
   func tick(_ time: Double) {
-    guard visible, drag == nil else { return }
+    guard visible, drag == nil, !gesture.animate(self, time) else { return }
     if controller.director.mode >= 2 && !nap && walk == 0 && queue.count < 2
       && !controller.playground.playing
     {
@@ -133,21 +135,7 @@ final class Pet: NSImageView {
       let dx = f.height * 0.085
       if f.maxX + dx > s.maxX { direction = -1 }
       if f.minX - dx < s.minX { direction = 1 }
-      let img = frames[9 + (18 - walk) % 6]
-      if direction < 0 {
-        image = NSImage(size: img.size, flipped: false) { r in
-          NSGraphicsContext.saveGraphicsState()
-          defer { NSGraphicsContext.restoreGraphicsState() }
-          let tx = NSAffineTransform()
-          tx.translateX(by: r.width, yBy: 0)
-          tx.scaleX(by: -1, yBy: 1)
-          tx.concat()
-          img.draw(in: r)
-          return true
-        }
-      } else {
-        image = img
-      }
+      strideFrame(18 - walk, direction)
       panel.setFrameOrigin(NSPoint(x: f.minX + CGFloat(direction) * dx, y: f.minY))
       walk -= 1
       next = time + 0.115
@@ -160,7 +148,7 @@ final class Pet: NSImageView {
         next = time + 1
         return
       }
-      if time > surprise && controller.director.mode > 1 {
+      if time > surprise && controller.director.mode > 1 && !controller.sessions.expanded {
         performAction(
           ([0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])).randomElement()!)
         return
@@ -171,36 +159,17 @@ final class Pet: NSImageView {
     image = frames[pose]
     next = time + delay
   }
-  override func mouseDown(with e: NSEvent) {
-    controller.director.schedule()
-    drag = NSEvent.mouseLocation
-    start = panel.frame.origin
-    moved = false
-    controller.director.cancel()
-  }
-  override func mouseDragged(with e: NSEvent) {
-    guard let d = drag else { return }
-    let p = NSEvent.mouseLocation
-    let x = p.x - d.x
-    let y = p.y - d.y
-    if abs(x) + abs(y) > 3 {
-      moved = true
-      walk = 0
-      panel.setFrameOrigin(NSPoint(x: start.x + x, y: start.y + y))
-      controller.director.preview(self, at: p)
-    }
-  }
-  override func mouseUp(with e: NSEvent) {
-    drag = nil
-    if moved {
-      save()
-      resize(reset: false)
-      controller.director.dropped(self, at: NSEvent.mouseLocation)
+  override func mouseDown(with e: NSEvent) { gesture.begin(self, e) }
+  override func mouseDragged(with e: NSEvent) { gesture.move(self) }
+  override func mouseUp(with e: NSEvent) { gesture.end(self, e) }
+  // AppKit can route Control + primary click through the secondary mouse path.
+  override func rightMouseDragged(with e: NSEvent) { if drag != nil { gesture.move(self) } }
+  override func rightMouseUp(with e: NSEvent) { if drag != nil { gesture.end(self, e) } }
+  override func rightMouseDown(with e: NSEvent) {
+    if e.modifierFlags.contains(.control) {
+      gesture.begin(self, e)
       return
     }
-    performAction(nap ? 5 : (e.clickCount > 1 ? 2 : 1))
-  }
-  override func rightMouseDown(with e: NSEvent) {
     NSMenu.popUpContextMenu(controller.makeMenu(index), with: e, for: self)
   }
 }
@@ -248,10 +217,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let now = ProcessInfo.processInfo.systemUptime
       self.director.tick(now, self)
       for pet in self.pets where !self.playground.contains(pet) { pet.tick(now) }
+      self.sessions.follow()
     }
     timer?.tolerance = 0.008
     sessions.start()
-    if CommandLine.arguments.contains("--sessions") { sessions.show(near: nil) }
+    if CommandLine.arguments.contains("--sessions") { sessions.show(nil) }
     alerts.start()
     updater.start()
   }
@@ -280,7 +250,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
-    menu.addItem(Item("Agent 会话…") { self.sessions.show(near: active.flatMap { self.pets[$0].panel.frame }) })
+    menu.addItem(Item("展开会话", sessions.expanded) { self.sessions.show(active) })
+    menu.addItem(Item("显示会话气泡", !sessions.hidden) { self.sessions.toggleBubble(active) })
+    PetGesture.addGuide(menu)
     menu.addItem(.separator())
     let actions = menu.group("日常动作")
     for (i, name) in ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"].enumerated() {
