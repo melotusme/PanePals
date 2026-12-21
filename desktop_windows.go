@@ -10,6 +10,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -76,6 +78,8 @@ type pet struct {
 	idx             int
 	pos             pt
 	shown, nap      bool
+	mouseNear       bool
+	greetAfter      time.Time
 	seq             []int
 	wait, step, dir int
 	last            int
@@ -164,7 +168,203 @@ func resizeAll(n int) {
 	}
 }
 
+var dwm = syscall.NewLazyDLL("dwmapi.dll")
+var modeNames = []string{"仅手动", "安静陪伴", "均衡随机", "活泼互动", "优先玩窗口"}
+var rimNames = []string{"左侧探头", "右侧探头", "上沿挖宝", "上沿睡觉", "下沿荡秋千"}
+
+type preferences struct {
+	Mode    int
+	SnapOff bool
+}
+
+var options = preferences{Mode: 2}
+var sceneDeck, exitDeck, edgeDeck play.Deck
+var nextScene time.Time
+var menuOpen bool
+
+func settingsPath() string { return filepath.Join(packsRoot, "..", "play.json") }
+func savePlay() {
+	data, _ := json.Marshal(options)
+	if os.WriteFile(settingsPath(), data, 0600) != nil {
+		notice("设置未能保存，当前运行仍然生效。")
+	}
+	schedule()
+}
+func schedule() {
+	minSeconds := [...]int{0, 300, 90, 35, 60}
+	spread := [...]int{1, 241, 91, 36, 61}
+	nextScene = time.Now().Add(time.Duration(minSeconds[options.Mode]+rand.IntN(spread[options.Mode])) * time.Second)
+}
+func choose(actors []*pet, auto bool) {
+	if options.Mode == 4 || rand.IntN(3) == 0 {
+		first := edgeDeck.Draw(play.PeekLeft, play.Fly)
+		kinds := []int{first}
+		for _, n := range rand.Perm(len(rimNames)) {
+			if k := play.PeekLeft + n; k != first {
+				kinds = append(kinds, k)
+			}
+		}
+		if link := findEdge(actors[0], kinds, nil, false); link != nil {
+			begin(actors, link.kind, link, auto)
+			return
+		}
+	}
+	begin(actors, sceneDeck.Draw(0, play.PeekLeft), nil, auto)
+}
+func automatic() {
+	if options.Mode == 0 || current != nil || menuOpen || active != nil || time.Now().Before(nextScene) {
+		return
+	}
+	schedule()
+	var actors []*pet
+	for _, p := range pets {
+		if p == nil || !p.shown {
+			continue
+		}
+		if p.nap || p.step > 0 || len(p.seq) > 0 {
+			return
+		}
+		actors = append(actors, p)
+	}
+	if len(actors) == 0 {
+		return
+	}
+	rand.Shuffle(len(actors), func(i, j int) { actors[i], actors[j] = actors[j], actors[i] })
+	if options.Mode == 1 {
+		actors[0].play([]int{0, 1, 2, 5, 7}[rand.IntN(5)])
+		return
+	}
+	choose(actors[:min(len(actors), 2)], true)
+}
+
+type target struct {
+	hwnd     uintptr
+	owner    uint32
+	kind     int
+	fraction float64
+	pinned   bool
+}
+
+func (r rect) box() image.Rectangle { return image.Rect(int(r.l), int(r.t), int(r.r), int(r.b)) }
+func hostBox(hwnd uintptr) (image.Rectangle, uint32) {
+	var pid, hidden uint32
+	var r rect
+	if hwnd == 0 || hwnd == u("GetShellWindow") || u("IsWindowVisible", hwnd) == 0 || u("IsIconic", hwnd) != 0 || u("GetWindowLongW", hwnd, ^uintptr(19))&0x80 != 0 {
+		return image.Rectangle{}, 0
+	}
+	u("GetWindowThreadProcessId", hwnd, ptr(&pid))
+	if pid == 0 || pid == uint32(os.Getpid()) {
+		return image.Rectangle{}, 0
+	}
+	call(dwm, "DwmGetWindowAttribute", hwnd, 14, ptr(&hidden), 4)
+	if hidden != 0 {
+		return image.Rectangle{}, 0
+	}
+	if call(dwm, "DwmGetWindowAttribute", hwnd, 9, ptr(&r), 16) != 0 {
+		u("GetWindowRect", hwnd, ptr(&r))
+	}
+	if r.r-r.l < 220 || r.b-r.t < 145 {
+		return image.Rectangle{}, 0
+	}
+	return r.box(), pid
+}
+func findEdge(p *pet, kinds []int, drop *pt, pinned bool) *target {
+	work := monitor(p.hwnd).Work.box()
+	petBox := image.Rect(int(p.pos.x), int(p.pos.y), int(p.pos.x+p.w), int(p.pos.y+p.h))
+	limit := float64(max(18, min(96, p.h*16/100)))
+	var best *target
+	var covered []image.Rectangle
+	hwnd := u("GetTopWindow", 0)
+	for attempts := 0; hwnd != 0 && attempts < 512; attempts++ {
+		id := hwnd
+		hwnd = u("GetWindow", hwnd, 2)
+		r, pid := hostBox(id)
+		if pid == 0 || !r.Overlaps(work) {
+			continue
+		}
+		for _, k := range kinds {
+			f, delta := .5, 0.
+			if drop != nil {
+				f, delta = play.Distance(k, r, petBox, image.Pt(int(drop.x), int(drop.y)))
+			}
+			box := play.DockFrame(k, r, work, int(p.h), f)
+			if box.Empty() || delta > limit {
+				continue
+			}
+			center := box.Min.Add(box.Size().Div(2))
+			blocked := false
+			for _, top := range covered {
+				if center.In(top) {
+					blocked = true
+					break
+				}
+			}
+			if blocked {
+				continue
+			}
+			best = &target{id, pid, k, f, pinned}
+			if drop == nil {
+				return best
+			}
+			limit = delta
+		}
+		covered = append(covered, r)
+	}
+	return best
+}
+func (p *pet) snap(cur pt) {
+	if options.SnapOff {
+		return
+	}
+	kinds := rand.Perm(len(rimNames))
+	for i := range kinds {
+		kinds[i] += play.PeekLeft
+	}
+	if link := findEdge(p, kinds, &cur, true); link != nil {
+		begin([]*pet{p}, link.kind, link, false)
+	}
+}
+func (s *show) follow() bool {
+	a := s.edge
+	box, pid := hostBox(a.hwnd)
+	if pid != a.owner {
+		return false
+	}
+	frame := play.DockFrame(a.kind, box, monitor(a.hwnd).Work.box(), int(s.actors[0].h), a.fraction)
+	if frame.Empty() {
+		return false
+	}
+	s.pos = pt{int32(frame.Min.X), int32(frame.Min.Y)}
+	s.size = pt{int32(frame.Dx()), int32(frame.Dy())}
+	return true
+}
+func (s *show) leave() {
+	if s.scene.Kind >= play.Fly {
+		stopShow()
+		return
+	}
+	if s.edge != nil && s.edge.kind <= play.PeekRight {
+		s.size.x *= 2
+		a := monitor(s.actors[0].hwnd).Work
+		s.size.x = min(s.size.x, a.r-a.l)
+		s.size.y = s.size.x * 2 / 3
+		s.pos.x = max(a.l, min(a.r-s.size.x, s.pos.x-s.size.x/4))
+	}
+	s.scene = play.New(exitDeck.Draw(play.Fly, play.SceneCount), s.scene.Cast)
+	s.edge = nil
+	s.start = time.Now()
+}
+func transparent(p *pet, on bool) {
+	style := u("GetWindowLongW", p.hwnd, ^uintptr(19)) &^ 0x20
+	if on {
+		style |= 0x20
+	}
+	u("SetWindowLongW", p.hwnd, ^uintptr(19), style)
+}
+
 type show struct {
+	edge      *target
+	automated bool
 	actors    []*pet
 	scene     *play.Stage
 	start     time.Time
@@ -182,7 +382,7 @@ func (p *pet) participants() []*pet {
 	}
 	return a
 }
-func startShow(actors []*pet, kind int) {
+func begin(actors []*pet, kind int, edge *target, automated bool) {
 	stopShow()
 	p := actors[0]
 	a := monitor(p.hwnd).Work
@@ -196,23 +396,46 @@ func startShow(actors []*pet, kind int) {
 		cast = append(cast, frames[other.idx])
 		u("ShowWindow", other.hwnd, 0)
 	}
-	current = &show{actors, play.New(kind, cast), time.Now(), pt{x, y}, pt{w, h}}
+	current = &show{edge, automated, actors, play.New(kind, cast), time.Now(), pt{x, y}, pt{w, h}}
+	if automated {
+		transparent(p, true)
+	}
 	u("SetTimer", p.hwnd, 1, 1000/play.FPS, 0)
 	current.render()
 }
 func (s *show) render() {
 	t := time.Since(s.start).Seconds()
-	if t >= s.scene.Duration() {
+	if s.edge != nil && !s.follow() {
 		stopShow()
 		return
 	}
-	s.actors[0].paint(s.scene.Frame(t), s.pos, s.size, false)
+	if t >= s.scene.Duration() {
+		if s.edge != nil && s.edge.pinned {
+			t = math.Mod(t, s.scene.Duration())
+		} else {
+			s.leave()
+			return
+		}
+	}
+	frame := s.scene.Playback(t, s.edge != nil && s.edge.pinned)
+	if s.edge != nil && s.edge.kind <= play.PeekRight {
+		left := 0
+		if s.edge.kind == play.PeekLeft {
+			left = play.W / 2
+		}
+		frame = frame.SubImage(image.Rect(left, 0, left+play.W/2, play.H)).(*image.RGBA)
+	}
+	s.actors[0].paint(frame, s.pos, s.size, false)
 }
 func stopShow() {
 	if current == nil {
 		return
 	}
 	actors := current.actors
+	if current.automated {
+		transparent(actors[0], false)
+	}
+	schedule()
 	current = nil
 	u("SetTimer", actors[0].hwnd, 1, 140, 0)
 	for _, p := range actors {
@@ -269,12 +492,24 @@ func (p *pet) tick() {
 		p.draw(0, false)
 	}
 	p.wait++
+	if options.Mode >= 2 && !menuOpen && current == nil {
+		var cur pt
+		u("GetCursorPos", ptr(&cur))
+		near := cur.x >= p.pos.x && cur.y >= p.pos.y && cur.x <= p.pos.x+p.w && cur.y <= p.pos.y+p.h
+		entered := near && !p.mouseNear
+		p.mouseNear = near
+		if entered && time.Now().After(p.greetAfter) {
+			p.greetAfter = time.Now().Add(14 * time.Second)
+			p.play(0)
+			return
+		}
+	}
 	if p.wait%26 == 0 {
 		p.draw(1, false)
 	} else if p.wait%26 == 1 {
 		p.draw(0, false)
 	}
-	if p.wait == 220 {
+	if p.wait == 220 && options.Mode > 1 {
 		p.play(int(call(syscall.NewLazyDLL("kernel32.dll"), "GetTickCount64") % 3))
 	}
 }
@@ -387,6 +622,8 @@ func login(change bool) (bool, error) {
 	return !on, nil
 }
 func (p *pet) menu() {
+	menuOpen = true
+	defer func() { menuOpen = false; schedule() }()
 	var pt pt
 	u("GetCursorPos", ptr(&pt))
 	m := u("CreatePopupMenu")
@@ -400,16 +637,34 @@ func (p *pet) menu() {
 	}
 	actors := p.participants()
 	title := "游乐场 · 单人"
-	labels := [play.SceneCount]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包"}
+	labels := [play.PeekLeft]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫"}
 	if len(actors) == 2 {
 		title = "游乐场 · 双人"
-		labels = [play.SceneCount]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包"}
+		labels = [play.PeekLeft]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫"}
 	}
 	games := u("CreatePopupMenu")
 	for i, v := range labels {
 		u("AppendMenuW", games, 0, uintptr(20+i), str(v))
 	}
 	u("AppendMenuW", m, 16, games, str(title))
+	edges := u("CreatePopupMenu")
+	strategies := u("CreatePopupMenu")
+	check := func(v bool) uintptr {
+		if v {
+			return 8
+		}
+		return 0
+	}
+	u("AppendMenuW", edges, check(!options.SnapOff), 60, str("拖到窗口边缘吸附"))
+	for i, name := range rimNames {
+		u("AppendMenuW", edges, 0, uintptr(61+i), str(name))
+	}
+	u("AppendMenuW", m, 16, edges, str("窗口互动"))
+	u("AppendMenuW", strategies, 0, 70, str("随机演一场"))
+	for i, name := range modeNames {
+		u("AppendMenuW", strategies, check(i == options.Mode), uintptr(71+i), str(name))
+	}
+	u("AppendMenuW", m, 16, strategies, str("随机编排 · "+modeNames[options.Mode]))
 	sub := u("CreatePopupMenu")
 	for i, v := range play.Heights {
 		label := fmt.Sprintf("%d px", v)
@@ -454,13 +709,28 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 	switch cmd {
 	case 0:
 		return
-	case 20, 21, 22, 23, 24, 25, 26:
-		startShow(actors, int(cmd)-20)
+	case 20, 21, 22, 23, 24, 25, 26, 27:
+		begin(actors, int(cmd)-20, nil, false)
+	case 60:
+		options.SnapOff = !options.SnapOff
+		savePlay()
+	case 61, 62, 63, 64, 65:
+		k := play.PeekLeft + int(cmd) - 61
+		if a := findEdge(p, []int{k}, nil, true); a != nil {
+			begin(actors, k, a, false)
+		} else {
+			notice("请在同一屏幕的窗口边缘留出足够空间后重试。")
+		}
+	case 70:
+		choose(actors, false)
+	case 71, 72, 73, 74, 75:
+		options.Mode = int(cmd) - 71
+		savePlay()
 	case 30, 31:
 		if err := export(cmd == 31, actors); err != nil {
 			notice(err.Error())
 		} else if cmd == 30 {
-			notice("已安装「双人搭档 · 默契版」，请在 Codex 的伙伴设置中选择。")
+			notice("已安装「双人搭档」，请在 Codex 的伙伴设置中选择。")
 		} else {
 			notice("请在 Orca 中导入此文件夹的 pet.json。")
 		}
@@ -526,6 +796,9 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		switch message {
 		case 0x113:
+			if p.idx == 0 {
+				automatic()
+			}
 			if current != nil {
 				if current.actors[0] == p {
 					current.render()
@@ -540,9 +813,16 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x201:
+			schedule()
 			if current != nil {
-				stopShow()
-				return 0
+				if current.actors[0] == p {
+					if current.edge == nil {
+						current.leave()
+						return 0
+					}
+				} else {
+					stopShow()
+				}
 			}
 			active = p
 			base = p.pos
@@ -556,6 +836,10 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 				u("GetCursorPos", ptr(&cur))
 				dx, dy := cur.x-anchor.x, cur.y-anchor.y
 				if dx*dx+dy*dy > 12 {
+					if current != nil {
+						stopShow()
+						base = pt{anchor.x - p.w/2, anchor.y - p.h/2}
+					}
 					moved = true
 					p.step = 0
 					p.pos = pt{base.x + dx, base.y + dy}
@@ -567,12 +851,19 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			if active == p {
 				active = nil
 				u("ReleaseCapture")
+				if current != nil {
+					current.leave()
+					return 0
+				}
 				if moved {
 					m := monitor(hwnd)
 					p.size(m)
 					p.pos.x = max(m.Work.l, min(p.pos.x, m.Work.r-p.w))
 					p.pos.y = max(m.Work.t, min(p.pos.y, m.Work.b-p.h))
 					p.draw(p.last, false)
+					var cur pt
+					u("GetCursorPos", ptr(&cur))
+					p.snap(cur)
 				} else {
 					if p.nap {
 						p.play(0)
@@ -679,6 +970,13 @@ func main() {
 	if data, err := os.ReadFile(scaleFile()); err == nil {
 		preset, _ = strconv.Atoi(string(data))
 	}
+	if data, err := os.ReadFile(settingsPath()); err == nil {
+		var saved preferences
+		if json.Unmarshal(data, &saved) == nil && saved.Mode >= 0 && saved.Mode < len(modeNames) {
+			options = saved
+		}
+	}
+	schedule()
 	pets = make([]*pet, len(frames))
 	go updateLoop()
 	for i := range pets {

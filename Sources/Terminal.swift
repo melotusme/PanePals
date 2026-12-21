@@ -247,6 +247,7 @@ final class Bubble: NSView {
   @objc func dismiss() { close?() }
 }
 final class TerminalAlerts {
+  var showing: Bool { panel.isVisible }
   private var rex: Process?, herdr: Process?
   private var poll: Timer?
   private let claude = ClaudeWatcher()

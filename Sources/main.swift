@@ -44,6 +44,8 @@ final class Pet: NSImageView {
   let frames: [NSImage]
   var drag: NSPoint?, start = NSPoint.zero
   var moved = false, nap = false
+  var mouseNear = false
+  var greetAfter = 0.0
   var queue: [(Int, Double)] = []
   var next: Double = 0, surprise: Double = 0
   var walk = 0, direction = 1
@@ -112,7 +114,18 @@ final class Pet: NSImageView {
     }
   }
   func tick(_ time: Double) {
-    guard visible, drag == nil, time >= next else { return }
+    guard visible, drag == nil else { return }
+    if controller.director.mode >= 2 && !nap && walk == 0 && queue.count < 2
+      && !controller.playground.playing
+    {
+      let near = panel.frame.contains(NSEvent.mouseLocation)
+      if near && !mouseNear && time >= greetAfter {
+        performAction(0)
+        greetAfter = time + 14
+      }
+      mouseNear = near
+    }
+    guard time >= next else { return }
     if walk > 0 {
       let s = boundsOnScreen
       let f = panel.frame
@@ -146,7 +159,7 @@ final class Pet: NSImageView {
         next = time + 1
         return
       }
-      if time > surprise {
+      if time > surprise && controller.director.mode > 1 {
         performAction(
           ([0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])).randomElement()!)
         return
@@ -158,6 +171,7 @@ final class Pet: NSImageView {
     next = time + delay
   }
   override func mouseDown(with e: NSEvent) {
+    controller.director.schedule()
     drag = NSEvent.mouseLocation
     start = panel.frame.origin
     moved = false
@@ -178,6 +192,7 @@ final class Pet: NSImageView {
     if moved {
       save()
       resize(reset: false)
+      controller.director.dropped(self, at: NSEvent.mouseLocation)
       return
     }
     performAction(nap ? 0 : (e.clickCount > 1 ? 2 : 1))
@@ -203,19 +218,22 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var timer: Timer?
   lazy var alerts = TerminalAlerts()
   lazy var playground = Playground()
+  let director = Director()
   func applicationWillTerminate(_ notification: Notification) {
     playground.stop()
     alerts.stop()
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
-    prefs.register(defaults: ["size": 172, "alpha": 1.0, "top": true])
+    prefs.register(defaults: ["playStrategy": 2, "size": 172, "alpha": 1.0, "top": true])
     reloadPacks()
+    director.schedule()
     bar.button?.image = NSImage(
       systemSymbolName: "heart.fill", accessibilityDescription: "PanePals")
     bar.menu = NSMenu()
     bar.menu?.delegate = self
     timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { _ in
       let now = ProcessInfo.processInfo.systemUptime
+      self.director.tick(now, self)
       for pet in self.pets where !self.playground.contains(pet) { pet.tick(now) }
     }
     timer?.tolerance = 0.008

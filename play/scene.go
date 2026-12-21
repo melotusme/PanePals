@@ -18,6 +18,15 @@ const (
 	Castle
 	Kite
 	Bag
+	Hide
+	PeekLeft
+	PeekRight
+	DigTop
+	NapTop
+	Hang
+	Fly
+	Scoot
+	Garden
 	SceneCount
 )
 
@@ -188,7 +197,7 @@ func New(kind int, cast Cast) *Stage {
 		}
 		grass(f, 110, 527)
 		grass(f, 733, 527)
-	case Dig, Castle:
+	case Dig, Castle, DigTop:
 		sandbox(c, f)
 	case Kite, Bag:
 		meadow(c)
@@ -201,9 +210,15 @@ func (s *Stage) Duration() float64 {
 	switch s.Kind {
 	case Slide:
 		return float64(len(s.Cast))*3.6 + 1.05
-	case Dig, Castle:
+	case Dig, Castle, DigTop:
 		return 8.5
-	case Kite:
+	case Fly, Scoot, Garden:
+		return DepartDuration
+	case Hang:
+		return 8.1
+	case NapTop:
+		return 12
+	case Kite, Hide, PeekLeft, PeekRight:
 		return 8
 	case Bag:
 		return tossPeriod * 4
@@ -224,16 +239,55 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.slide(im, c, t, false)
 	case Bounce:
 		s.bounce(im, c, t)
-	case Dig, Castle:
+	case Dig, Castle, DigTop:
 		s.sand(im, c, t)
 	case Kite:
 		s.kite(im, c, t)
 	case Bag:
 		s.toss(im, c, t)
+	case Hide:
+		s.hide(im, c, t)
+	case PeekLeft, PeekRight:
+		s.peek(im, t)
+		// A small leaf remains clickable even when the cast is hidden.
+		if s.Kind == PeekLeft {
+			leaf(c, W, 300, -1.2, 49, foam)
+		} else {
+			leaf(c, 0, 300, 1.2, 49, foam)
+		}
+	case NapTop:
+		s.sleep(im, c, t)
+	case Hang:
+		s.hanging(im, c, t)
+	case Fly, Scoot, Garden:
+		s.depart(im, c, t)
 	}
 	draw.Draw(im, im.Bounds(), s.front, image.Point{}, draw.Over)
 	if s.Kind == Slide {
 		s.slide(im, c, t, true)
+	}
+	if s.Kind == DigTop {
+		draw.Draw(im, im.Bounds(), im, image.Pt(0, -25), draw.Src)
+		clear(im.Pix[:25*im.Stride])
+	}
+	return im
+}
+
+// Playback fades the set over a few frames. Pinned loops stay opaque
+// across their seam, and departures leave the frame under their own motion.
+func (s *Stage) Playback(t float64, pin bool) *image.RGBA {
+	im := s.Frame(t)
+	a := 1.
+	if s.Kind >= Fly {
+		a = ease((t + .04) / .22)
+	} else if !pin {
+		a = min(ease((t+.04)/.18), ease((s.Duration()-t)/.24))
+	}
+	if a < 1 {
+		alpha := uint32(256 * a)
+		for i, v := range im.Pix {
+			im.Pix[i] = uint8((uint32(v) * alpha) >> 8)
+		}
 	}
 	return im
 }

@@ -22,13 +22,14 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 		p := pose{plant: 1 - push, foot: point{115 + 26*approach, 525}, height: 261, dir: 1, tilt: .04 + .14*push - .07*load, nod: .06 * math.Sin(q-.8), bend: .39*load + .09*approach, reach: point{17 * push, -10 * reach}}
 		hand := p.wrist(73, -168)
 		// Follow the left edge of the plank only during actual contact.
-		contact := beat(turn, -.32, -.02, .42)
+		contact := ease((turn+.29)/.2) * ease((.38-turn)/.24)
 		p.foot.x += (x - 126 - hand.x) * contact
+		p.reach.y += (y - hand.y - 4) * 416 / p.height * contact
 		p.foot.y -= 7 * math.Pow(math.Sin(q), 2) * (1 - reach)
 		shade(c, p.foot.x, 526, 62)
 		n := 13
-		if turn < -.68 || turn > .7 {
-			n = 10
+		if math.Abs(turn) > .48 && math.Abs(turn) < .94 {
+			n = 9 + int(12*(math.Abs(turn)-.48))%6
 			p.plant = 0
 		}
 		p.paint(im, s.Cast[1][n])
@@ -82,7 +83,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 			p.height = 185 + 34*approach
 			p.tilt = .065 + .035*step
 			p.nod = -.06 * step
-			n = 9 + int(u*9)%6
+			n = 9 + int(r*12)%6
 		case u < 1.8:
 			r := (u - 1.32) / .48
 			p.foot = point{246 + 47*ease(r), 275 - 7*ease(r) - 7*math.Sin(pi*r)}
@@ -92,7 +93,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 		case u < 3:
 			r := (u - 1.8) / 1.2
 			// Zero slope at the platform, long acceleration and a short run-out.
-			r = r * r * (3 - 2*r)
+			r = r * r * r * (10 + r*(-15+6*r))
 			x, y := ramp(r)
 			p.foot = point{x, y - 11}
 			p.height = 227
@@ -116,7 +117,7 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 			p.foot = point{746 - 355*r, 544 - 11*math.Pow(math.Sin(5*pi*r), 2)}
 			p.height = 217
 			p.dir = -1
-			n = 9 + int(10*u)%6
+			n = 9 + int(12*r)%6
 		default:
 			p.foot = point{746, 544}
 			p.height = 217
@@ -136,11 +137,17 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 
 func (s *Stage) bounce(im *image.RGBA, c *gg.Context, t float64) {
 	// Short practice jump, two progressively higher leaps and a soft finish.
-	phase := math.Mod(t, 1.3)
-	cycle := min(4, int(t/1.3))
-	peak := [...]float64{83, 135, 167, 127, 67}[cycle]
+	// Use one gravitational acceleration. Higher flights last longer.
+	peaks := [...]float64{83, 135, 167, 127, 67}
+	phase, cycle := t, 0
+	flight := func(i int) float64 { return math.Sqrt(8 * peaks[i] / 1090) }
+	for cycle < 4 && phase >= flight(cycle)+.33 {
+		phase -= flight(cycle) + .33
+		cycle++
+	}
+	peak := peaks[cycle]
 	sag := math.Sin(pi * clamp(phase/.33))
-	air := clamp((phase - .33) / .97)
+	air := clamp((phase - .33) / flight(cycle))
 	rise := 4 * air * (1 - air)
 	y := 440 + 23*sag - peak*rise
 	oval(c, "#405B78", 432, 435+17*sag, 240, 25+5*sag)

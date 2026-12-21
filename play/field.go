@@ -12,6 +12,11 @@ func meadow(c *gg.Context) {
 	for _, x := range []float64{92, 744} {
 		grass(c, x, 513)
 	}
+	for i := 0; i < 3; i++ {
+		x := float64(i) * 28
+		bloom(c, 132+x, 517-6*math.Sin(x), 9+float64(i), x, milk)
+		bloom(c, 710-x, 521-6*math.Cos(x), 10, x, lemon)
+	}
 	for i := 0; i < 24; i++ {
 		x := 125 + float64(i)*26
 		y := 534 + 5*math.Sin(x)
@@ -25,6 +30,7 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	gust := math.Sin(2.7 * t)
 	lift := ease((t-.45)/1.84) - .43*beat(t, 2.52, 3.59, 4.74)
 	sail := point{699 + 59*math.Sin(t*1.57) + 13*gust, 282 - 171*lift + 23*gust}
+	// A second delayed gust moves the bows and the folds of the sail.
 	roll := .31 + .19*math.Sin(t*2-.45)
 	var helper pose
 	partnerFrame := 4
@@ -109,6 +115,14 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	shape(c, foam, 3, 0, -70, 76, 0, 0, 0, 0, 100, -76, 0, 0, 0)
 	line(c, milk, 4, 0, -66, 0, 94)
 	line(c, milk, 4, -72, 0, 72, 0)
+	for _, side := range []float64{-1, 1} {
+		dot(c, ink, side*24, -12, 5)
+		oval(c, "#FFBC8A", side*31, 5, 8, 5)
+	}
+	c.SetHexColor(ink)
+	c.SetLineWidth(4)
+	c.DrawArc(0, 7, 14, .2, pi-.2)
+	c.Stroke()
 	bolt(c, 0, 0)
 	c.Pop()
 	if len(s.Cast) > 1 {
@@ -140,8 +154,14 @@ func catcher(i int, t float64, solo bool) pose {
 			catch += beat(u, 1.46, 1.66, 1.98)
 		}
 	}
+	// Step towards a short throw, then recover the original stance.
+	step := beat(t, 4.29, 5.19, 5.94)
+	if !solo && i == 1 {
+		x -= 50 * step
+	}
+	track := beat(math.Mod(t, tossPeriod), release, 1.03, catchTime)
 	return pose{plant: 1 - throw, foot: point{x, 514}, height: 302, dir: d, tilt: .02 - .11*load + .146*throw + .074*ready - .06*catch,
-		nod: -.095*ready - .07*throw + .04*math.Sin(5*t+float64(i)), bend: .65*load + .48*catch + .12*ready,
+		nod: -.12*track - .095*ready - .07*throw + .04*math.Sin(5*t+float64(i)), bend: .65*load + .48*catch + .12*ready,
 		reach: point{11*throw + 7*ready, -29*throw - 16*ready + 9*load + 8*catch}}
 }
 func bagPoint(i int, t float64, solo bool) point {
@@ -176,7 +196,11 @@ func (s *Stage) toss(im *image.RGBA, c *gg.Context, t float64) {
 	shade(c, b.x, 507, 15+b.y/20)
 	for i, f := range s.Cast {
 		p := catcher(i, t, solo)
-		p.paint(im, f[13])
+		n := 13
+		if i == 1 && !solo && ((t > 4.31 && t < 4.93) || (t > 5.71 && t < 5.94)) {
+			n = 10
+		}
+		p.paint(im, f[n])
 	}
 	c.Push()
 	c.Translate(b.x, b.y)

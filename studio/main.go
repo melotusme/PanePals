@@ -30,13 +30,19 @@ func main() {
 		return
 	}
 	n, err := strconv.Atoi(a[1])
-	if a[0] != "play" || err != nil || n < 0 || n >= play.SceneCount {
+	if (a[0] != "play" && a[0] != "pin") || err != nil || n < 0 || n >= play.SceneCount {
 		os.Exit(2)
 	}
 	stage := play.New(n, cast)
-	for i := 0; float64(i) < stage.Duration()*play.FPS; i++ {
-		frame := stage.Frame(float64(i) / play.FPS)
-		if _, err := os.Stdout.Write(frame.Pix); err != nil {
+	pin := a[0] == "pin"
+	for {
+		for i := 0; float64(i) < stage.Duration()*play.FPS; i++ {
+			frame := stage.Playback(float64(i)/play.FPS, pin)
+			if _, err := os.Stdout.Write(frame.Pix); err != nil {
+				return
+			}
+		}
+		if !pin {
 			return
 		}
 	}

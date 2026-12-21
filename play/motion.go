@@ -26,7 +26,7 @@ func beat(t, start, peak, end float64) float64 {
 type pose struct {
 	foot                                point
 	height, dir, tilt, nod, bend, plant float64
-	reach                               point
+	reach, scoop                        point
 }
 
 func (p pose) local(x, y float64) point {
@@ -69,6 +69,11 @@ func (p pose) paint(dst *image.RGBA, src image.Image) {
 				w := p.plant * ease((-x-5)/46) * ease((y+145)/102)
 				y -= 37 * w
 				x -= 7 * w
+			}
+			if p.scoop != (point{}) {
+				w := ease((x-5)/55) * ease((-y-17)/36) * ease((y+160)/73)
+				x -= p.scoop.x * w
+				y -= p.scoop.y * w
 			}
 			if p.reach != (point{}) {
 				weight := ease((x+10)/64) * ease((-y-78)/58) * ease((y+260)/62)

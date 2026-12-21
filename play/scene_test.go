@@ -39,7 +39,7 @@ func TestSizes(t *testing.T) {
 func TestStage(t *testing.T) {
 	c := testCast()
 	for n := 1; n <= 2; n++ {
-		for k := 0; k < SceneCount; k++ {
+		for k := 0; k < Hide; k++ {
 			s := New(k, c[:n])
 			var prev []byte
 			for _, u := range []float64{0, .78, 1.065, 2.6, 3.3, s.Duration() - .2} {
@@ -141,6 +141,75 @@ func TestRandomAccess(t *testing.T) {
 		s.Frame(2.4)
 		if !bytes.Equal(before.Pix, s.Frame(1.15).Pix) {
 			t.Fatal("frame depends on playback order", k)
+		}
+	}
+}
+
+func TestOcclusionAndDeparture(t *testing.T) {
+	cast := testCast()
+	count := func(f *image.RGBA, who int) int {
+		n := 0
+		for j := 0; j < len(f.Pix); j += 4 {
+			if f.Pix[j+who] == 255 && f.Pix[j+1-who] == 0 && f.Pix[j+2] == f.Pix[j] {
+				n++
+			}
+		}
+		return n
+	}
+	for n := 1; n <= 2; n++ {
+		for k := Hide; k < SceneCount; k++ {
+			s := New(k, cast[:n])
+			for i := 0; i < n; i++ {
+				switch k {
+				case Hide, PeekLeft, PeekRight:
+					shift := float64(i) * 3.57
+					if k == Hide {
+						shift = float64(i) * 4
+					}
+					a := count(s.Frame(math.Mod(10.28-shift, 8)), i)
+					b := count(s.Frame(math.Mod(11.22-shift, 8)), i)
+					if b < 1500 || a*2 > b {
+						t.Fatal("peek", k, n, i, a, b)
+					}
+				case Fly, Scoot, Garden:
+					if count(s.Frame(.3), i) < 1500 || count(s.Frame(s.Duration()-.05), i) > 0 {
+						t.Fatal("departure", k, n, i)
+					}
+				default:
+					if count(s.Frame(.41), i) < 1000 {
+						t.Fatal("missing", k, n, i)
+					}
+				}
+			}
+		}
+	}
+}
+func TestSnapAndShuffle(t *testing.T) {
+	work := image.Rect(-1920, 0, 0, 1080)
+	r := image.Rect(-1450, 224, -340, 834)
+	for k := PeekLeft; k <= Hang; k++ {
+		for _, v := range []float64{0, .5, 1} {
+			x := DockFrame(k, r, work, 368, v)
+			if x.Empty() || !x.In(work) || x.Overlaps(r) || !DockFrame(k, work, work, 368, v).Empty() {
+				t.Fatal(k, x)
+			}
+			_, delta := Distance(k, r, x, x.Min)
+			if delta != 0 {
+				t.Fatal("not flush", x)
+			}
+		}
+	}
+	var deck Deck
+	prev := -1
+	for i := 0; i < 20; i++ {
+		seen := map[int]bool{}
+		for j := 0; j < 8; j++ {
+			k := deck.Draw(0, 8)
+			if seen[k] || prev == k || k < 0 || k >= 8 {
+				t.Fatal(k)
+			}
+			prev = k
+			seen[k] = true
 		}
 	}
 }

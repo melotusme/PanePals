@@ -115,6 +115,11 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		lean := plunge*.13 - lift*.066 + .025*math.Sin(4*t+float64(i))
 		p := pose{foot: point{center - 206*d, 464}, dir: d, height: 310, tilt: lean, nod: .09*plunge - .06*tip + .038*math.Sin(t*4-1)}
+		p.scoop = point{13*plunge + 8*tip, -21*lift + 6*plunge}
+		// Watch the other player pour, then take the next scoop.
+		if !solo {
+			p.nod += .076 * beat(r, .59, .8, .99)
+		}
 		n := 0
 		if plunge > .93 {
 			n = 1
@@ -126,7 +131,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		p.paint(im, f[n])
 		if finish < 1 {
-			hand := p.local(66, -64)
+			hand := p.local(66+p.scoop.x, -64+p.scoop.y)
 			angle := .23 + .39*plunge - .94*lift + .44*tip + .97*finish
 			col := []string{coral, teal}[i]
 			c.Push()
@@ -137,7 +142,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 			bar(c, col, 8, -14, -9, -14, 9)
 			shape(c, col, 4, 81, -8, 113, -16, 125, -8, 125, 8, 113, 16, 81, 8)
 			line(c, milk, 3, 91, -4, 113, -9)
-			if lift > .16 && tip < .72 {
+			if lift > .16 && tip < .72 && r < .52 {
 				oval(c, sandMid, 104, -13, 16*lift, 9*lift)
 			}
 			c.Pop()
@@ -157,7 +162,7 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 				continue
 			}
 			x := center - d*(69*(1-r)+float64(j%5-2)*9*r)
-			y := mix(346, 472-11*float64(k), r) - 4*r*(1-r)*(69+float64((j*31)%38))
+			y := mix(321, 472-11*float64(k), r) - 4*r*(1-r)*(69+float64((j*31)%38))
 			dot(c, []string{sandDark, sandMid, sandLight}[j%3], x, y, 3+float64(j%4))
 		}
 	}
@@ -188,10 +193,20 @@ func (s *Stage) sand(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		// A tiny crab peeks out of the finished pile.
 		y := 488 - h - 14*finish + 3*math.Sin(7*t)
-		if finish > 0 {
+		if finish > 0 && s.Kind == DigTop {
+			// A crystal hidden in the sill comes free on the last scoop.
+			c.Push()
+			c.Translate(center, y-36*finish)
+			c.Rotate(.08 * math.Sin(4*t))
+			shape(c, teal, 4, -35, -9, -17, -27, 17, -27, 35, -9, 0, 29)
+			shape(c, foam, 2, -15, -9, 0, -26, 15, -9, 0, 27)
+			line(c, milk, 3, -30, -9, 30, -9)
+			star(c, 16, -20, 10+7*math.Sin(8*t), milk)
+			c.Pop()
+		} else if finish > 0 {
 			for _, d := range []float64{-1, 1} {
 				bar(c, coral, 5, center+d*15, y, center+d*37, y-9)
-				dot(c, coral, center+d*38, y-11, 10)
+				dot(c, coral, center+d*38, y-11+6*math.Sin(9*t+d), 10)
 			}
 			oval(c, coral, center, y, 26, 18)
 			for _, d := range []float64{-1, 1} {

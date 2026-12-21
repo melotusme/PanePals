@@ -7,6 +7,32 @@ final class Playground: NSImageView {
     backing: .buffered, defer: false)
   private var renderer: Process?
   private var actors = [Pet]()
+  var playing: Bool { renderer != nil }
+  private var dock: DockTarget?
+  private var leaving = false
+  private var automated = false
+  private var nextFollow = 0.0
+  private var startDrag: NSPoint?
+  func follow(_ now: Double) {
+    guard let target = dock, let pet = actors.first, now >= nextFollow else { return }
+    nextFollow = now + 0.08
+    guard
+      let host = HostWindow.visible().first(where: {
+        $0.id == target.host.id && $0.pid == target.host.pid
+      }), let rect = target.frame(host, pet)
+    else {
+      stop()
+      return
+    }
+    if panel.frame != rect { panel.setFrame(rect, display: false) }
+  }
+  func leave() {
+    if leaving || actors.isEmpty {
+      stop()
+      return
+    }
+    play(controller.director.exits.draw(13..<16), actors, automated: automated)
+  }
   static var helper: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Stage") }
   init() {
     super.init(frame: .zero)
@@ -22,11 +48,30 @@ final class Playground: NSImageView {
   }
   required init?(coder: NSCoder) { fatalError() }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func mouseDown(with event: NSEvent) { stop() }
+  override func mouseDown(with event: NSEvent) { startDrag = NSEvent.mouseLocation }
+  override func mouseUp(with event: NSEvent) {
+    defer { startDrag = nil }
+    if let origin = startDrag, let pet = actors.first, dock != nil {
+      let pos = NSEvent.mouseLocation
+      if hypot(pos.x - origin.x, pos.y - origin.y) > 6 {
+        stop()
+        pet.panel.setFrameOrigin(
+          NSPoint(x: pos.x - pet.panel.frame.width / 2, y: pos.y - pet.panel.frame.height / 2))
+        pet.save()
+        pet.resize(reset: false)
+        controller.director.dropped(pet, at: pos)
+        return
+      }
+    }
+    leave()
+  }
   override func rightMouseDown(with event: NSEvent) { stop() }
   func stop() {
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
+    dock = nil
+    leaving = false
+    controller.director.schedule()
     panel.orderOut(nil)
     image = nil
     for pet in actors where pet.visible { pet.panel.orderFrontRegardless() }
@@ -43,8 +88,9 @@ final class Playground: NSImageView {
     guard !team.isEmpty else { return }
     let labels =
       team.count == 2
-      ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包"]
-      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包"]
+      ? ["一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫"]
+      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫"]
+    controller.director.add(menu, team)
     let games = NSMenu()
     let entry = NSMenuItem(
       title: team.count == 2 ? "游乐场 · 双人" : "游乐场 · 单人", action: nil, keyEquivalent: "")
@@ -79,22 +125,36 @@ final class Playground: NSImageView {
           NSWorkspace.shared.open(root)
           alert("已导出双人搭档", "请在 Orca 中选择 duo- 开头的 .codex-pet 文件夹中的 pet.json。")
         } else {
-          alert("已安装双人搭档", "请在 Codex 的伙伴设置里刷新并选择「双人搭档 · 默契版」。")
+          alert("已安装双人搭档", "请在 Codex 的伙伴设置里刷新并选择「双人搭档」。")
         }
       }
     }
     do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
   }
-  func play(_ kind: Int, _ team: [Pet]) {
-    stop()
+  func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
+    let previous = panel.frame
+    let continuing = kind >= 13 && playing
+    if continuing {
+      if let p = renderer, p.isRunning { p.terminate() }
+      renderer = nil
+    } else {
+      stop()
+    }
+    leaving = kind >= 13
+    self.automated = automated
+    dock = target
+    nextFollow = 0
     guard let first = team.first else { return }
     let p = Process()
     let pipe = Pipe()
     p.executableURL = Self.helper
-    p.arguments = ["play", String(kind)] + team.compactMap { packs[$0.index].dir?.path }
+    p.arguments =
+      [target?.pinned == true ? "pin" : "play", String(kind)]
+      + team.compactMap { packs[$0.index].dir?.path }
     p.standardOutput = pipe
     do { try p.run() } catch {
-      alert("无法启动游乐场", error.localizedDescription)
+      stop()
+      if !automated { alert("无法启动游乐场", error.localizedDescription) }
       return
     }
     let bounds = first.boundsOnScreen
@@ -106,9 +166,23 @@ final class Playground: NSImageView {
         x: max(bounds.minX, min(bounds.maxX - width, old.midX - width / 2)),
         y: max(bounds.minY, min(bounds.maxY - height, old.minY)), width: width, height: height),
       display: false)
+    if let target {
+      guard let frame = target.frame(target.host, first) else {
+        p.terminate()
+        stop()
+        return
+      }
+      panel.setFrame(frame, display: false)
+    }
+    if continuing {
+      let screen = panel.screen?.visibleFrame ?? bounds
+      let w = min(screen.width, previous.height * 1.5)
+      let x = max(screen.minX, min(screen.maxX - w, previous.midX - w / 2))
+      panel.setFrame(NSRect(x: x, y: previous.minY, width: w, height: w / 1.5), display: false)
+    }
     panel.level = first.panel.level
     panel.alphaValue = first.panel.alphaValue
-    panel.ignoresMouseEvents = first.panel.ignoresMouseEvents
+    panel.ignoresMouseEvents = automated || first.panel.ignoresMouseEvents
     actors = team
     renderer = p
     // Wait for the first complete frame before hiding the original pet windows.
@@ -138,7 +212,12 @@ final class Playground: NSImageView {
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         let keep = DispatchQueue.main.sync { () -> Bool in
           guard self.renderer === p else { return false }
-          self.image = NSImage(cgImage: cg, size: NSSize(width: 864, height: 576))
+          let display =
+            target?.rim.vertical == true
+            ? (cg.cropping(to: CGRect(x: kind == 8 ? 432 : 0, y: 0, width: 432, height: 576)) ?? cg)
+            : cg
+          self.image = NSImage(
+            cgImage: display, size: NSSize(width: display.width, height: display.height))
           if count == 0 {
             for pet in team { pet.panel.orderOut(nil) }
             self.panel.orderFrontRegardless()
@@ -152,8 +231,12 @@ final class Playground: NSImageView {
       p.waitUntilExit()
       DispatchQueue.main.async {
         if self.renderer === p {
-          self.stop()
-          if p.terminationStatus != 0 { alert("游乐场播放失败", "请检查本地形象文件是否完整。") }
+          if p.terminationStatus == 0 && !self.leaving {
+            self.leave()
+          } else {
+            self.stop()
+            if p.terminationStatus != 0 && !automated { alert("游乐场播放失败", "请检查本地形象文件是否完整。") }
+          }
         }
       }
     }
