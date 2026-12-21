@@ -1,6 +1,7 @@
 import Foundation
 
 func testAlerts() {
+  testNested()
   var parser = EventDecoder()
   func agent(_ state: String, _ seq: Int) -> [Signal] {
     let json =
@@ -121,4 +122,48 @@ func testClaude() throws {
   precondition(watcher.scan(cli: true, gui: false).isEmpty)
   precondition(watcher.scan(cli: true, gui: true).isEmpty)
   print("Claude transitions, concurrent sessions, duplicate, invalid and archived targets passed")
+}
+
+func testNested() {
+  let root = "/config"
+  let sockets = """
+    p50
+    d0x1
+    n/config/sessions/lab/herdr.sock
+    d0x2
+    n/config/sessions/lab/herdr-client.sock
+    p60
+    d0x3
+    n->0x2
+    p61
+    d0x4
+    n->0x9
+    """
+  func host(_ text: String) -> HerdrHost? {
+    HerdrHost.parse(text, server: 50, root: root)
+  }
+  precondition(host(sockets) == HerdrHost(server: 50, session: "lab", clients: [60]))
+  precondition(host(sockets + "\np62\nd0x5\nn->0x2")?.clients == [60, 62])
+  precondition(
+    host(sockets.replacingOccurrences(of: "/sessions/lab", with: ""))?.session == "default")
+  precondition(host(sockets.replacingOccurrences(of: "lab", with: "..")) == nil)
+  precondition(host(sockets.replacingOccurrences(of: "lab", with: "--help")) == nil)
+  precondition(
+    host(sockets.replacingOccurrences(of: "->0x2", with: "->0x8"))?.clients.isEmpty == true)
+  var e = Signal(
+    source: ClaudeSource.cli, target: "first-abcd", state: "done",
+    rexBlock: "block:outer", project: "example")
+  precondition(e.heading(hideProject: false) == "Claude · Rex · example · ABCD ↗")
+  e.nested = true
+  e.herdrPane = NestedPane(session: "default", pane: "w2:p3")
+  precondition(e.heading(hideProject: false) == "Claude · Rex › Herdr · example · ABCD ↗")
+  precondition(!e.heading(hideProject: true).contains("example"))
+  precondition(e.aliases == ["Herdr.w2:p3", "Rex.block:outer"])
+  e.herdrPane = NestedPane(session: "lab", pane: "w2:p3")
+  precondition(e.aliases == ["Rex.block:outer"])
+  let other = Signal(
+    source: ClaudeSource.cli, target: "other-abcd", state: "done",
+    rexBlock: "block:outer", project: "example", nested: true)
+  precondition(!e.aliases.contains(other.key) && other.key != e.key)
+  print("Herdr peer discovery, project labels and nested alert identity checks passed")
 }

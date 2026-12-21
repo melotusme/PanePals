@@ -20,6 +20,18 @@ struct ClaudeProcess: Decodable {
   let statusUpdatedAt: Int64?
   let status: String?
   let hostSessionId: String?
+  var cwd: String? = nil
+  var project: String? {
+    guard let cwd, cwd.hasPrefix("/"), cwd != home.path,
+      let leaf = cwd.split(separator: "/").last, leaf != ".", leaf != ".."
+    else { return nil }
+    let clean = leaf.filter { ch in
+      !ch.unicodeScalars.contains {
+        CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+      }
+    }
+    return clean.isEmpty ? nil : String(clean.prefix(60))
+  }
   var valid: Bool {
     pid > 1 && UUID(uuidString: sessionId) != nil && startedAt > 0
   }
@@ -252,20 +264,46 @@ final class ClaudeWatcher {
         changes.append(
           Signal(
             source: ClaudeSource.cli, target: process.sessionId, state: state,
-            session: process.sessionId, claudePID: process.pid, started: process.startedAt))
+            session: process.sessionId, claudePID: process.pid, started: process.startedAt,
+            project: process.project))
+      }
+    }
+    readCLI = cli
+    readGUI = gui
+    var hosts = [Int32: HerdrHost]()
+    var direct = Set<Int32>()
+    var clients = Set<Int32>()
+    for i in changes.indices {
+      guard let pid = changes[i].claudePID else { continue }
+      guard let server = HerdrHost.ancestor(of: pid) else {
+        direct.insert(pid)
+        continue
+      }
+      changes[i].nested = true
+      if changes[i].state == "working" { continue }
+      if hosts[server] == nil { hosts[server] = HerdrHost.discover(server: server) }
+      guard let host = hosts[server] else { continue }
+      if host.clients.count == 1 { clients.formUnion(host.clients) }
+      if let pane = host.pane(for: pid) {
+        changes[i].herdrPane = NestedPane(session: host.session, pane: pane)
+      }
+    }
+    rexCache = rexCache.filter {
+      current[$0.key]?.startedAt == previous[$0.key]?.startedAt && current[$0.key] != nil
+    }
+    let blocks = rexBlocks(for: direct.subtracting(rexCache.keys).union(clients))
+    rexCache.merge(blocks.filter { direct.contains($0.key) }) { _, new in new }
+    for i in changes.indices {
+      guard let pid = changes[i].claudePID else { continue }
+      if !changes[i].nested {
+        changes[i].rexBlock = rexCache[pid]
+      } else if let server = HerdrHost.ancestor(of: pid), let host = hosts[server],
+        host.clients.count == 1, let client = host.clients.first
+      {
+        changes[i].rexBlock = blocks[client]
       }
     }
     previous = current
-    readCLI = cli
-    readGUI = gui
-    rexCache = rexCache.filter { current[$0.key] != nil }
-    let missing = Set(changes.compactMap { $0.claudePID }.filter { rexCache[$0] == nil })
-    if !missing.isEmpty {
-      rexCache.merge(rexBlocks(for: missing)) { _, new in new }
-    }
-    for i in changes.indices {
-      if let pid = changes[i].claudePID { changes[i].rexBlock = rexCache[pid] }
-    }
     return changes
   }
 }
@@ -286,7 +324,7 @@ func rexHas(_ pid: Int32, in block: String) -> Bool {
   else { return false }
   return processes.pids.contains(pid)
 }
-private func rexBlocks(for pids: Set<Int32>) -> [Int32: String] {
+func rexBlocks(for pids: Set<Int32>) -> [Int32: String] {
   guard !pids.isEmpty, let data = request("Rex", ["block", "ls", "-A", "-q", "--short=false"]),
     let list = String(data: data, encoding: .utf8)
   else { return [:] }

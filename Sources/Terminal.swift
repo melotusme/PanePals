@@ -19,6 +19,25 @@ struct Signal {
   var claudePID: Int32? = nil
   var started: Int64? = nil
   var rexBlock: String? = nil
+  var project: String? = nil
+  var nested = false
+  var herdrPane: NestedPane? = nil
+  var aliases: Set<String> {
+    guard source == ClaudeSource.cli else { return [] }
+    var result = Set<String>()
+    if let block = rexBlock { result.insert("Rex." + block) }
+    if let pane = herdrPane?.defaultPane { result.insert("Herdr." + pane) }
+    return result
+  }
+  func heading(hideProject: Bool) -> String {
+    if !isClaude { return source + " · " + (target.isEmpty ? "测试提醒" : "打开会话 ↗") }
+    let suffix = String(target.suffix(4)).uppercased() + " ↗"
+    if source == ClaudeSource.gui { return source + " · " + suffix }
+    let host =
+      nested ? (rexBlock == nil ? "Herdr" : "Rex › Herdr") : (rexBlock == nil ? nil : "Rex")
+    return [host == nil ? source : "Claude", host, hideProject ? nil : project, suffix]
+      .compactMap { $0 }.joined(separator: " · ")
+  }
   var isClaude: Bool { source == ClaudeSource.cli || source == ClaudeSource.gui }
   let token = UUID()
 }
@@ -106,7 +125,7 @@ final class Bubble: NSView {
   var cycle: (() -> Void)?
   let more = NSButton(title: "", target: nil, action: nil)
   init() {
-    super.init(frame: NSRect(x: 0, y: 0, width: 243, height: 76))
+    super.init(frame: NSRect(x: 0, y: 0, width: 356, height: 76))
     wantsLayer = true
     layer?.cornerRadius = 19
     layer?.borderWidth = 1
@@ -118,16 +137,17 @@ final class Bubble: NSView {
     title.font = .systemFont(ofSize: 12, weight: .semibold)
     line.font = .systemFont(ofSize: 15, weight: .semibold)
     line.textColor = NSColor(srgbRed: 0.12, green: 0.18, blue: 0.18, alpha: 1)
-    title.frame = NSRect(x: 17, y: 41, width: 138, height: 19)
-    line.frame = NSRect(x: 17, y: 12, width: 214, height: 24)
+    title.frame = NSRect(x: 17, y: 41, width: 251, height: 19)
+    title.lineBreakMode = .byTruncatingMiddle
+    line.frame = NSRect(x: 17, y: 12, width: 322, height: 24)
     let b = NSButton(
       image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "关闭提醒")!,
       target: self, action: #selector(dismiss))
     b.contentTintColor = NSColor.darkGray
     b.isBordered = false
-    b.frame = NSRect(x: 206, y: 37, width: 27, height: 27)
+    b.frame = NSRect(x: 319, y: 37, width: 27, height: 27)
     addSubview(b)
-    more.frame = NSRect(x: 153, y: 38, width: 53, height: 25)
+    more.frame = NSRect(x: 266, y: 38, width: 53, height: 25)
     more.isBordered = false
     more.target = self
     more.action = #selector(nextAlert)
@@ -139,7 +159,7 @@ final class Bubble: NSView {
     let jump = NSButton(title: "打开提醒会话", target: self, action: #selector(openAlert))
     jump.isTransparent = true
     jump.setAccessibilityLabel("打开提醒会话")
-    jump.frame = NSRect(x: 4, y: 4, width: 235, height: 33)
+    jump.frame = NSRect(x: 4, y: 4, width: 348, height: 33)
     addSubview(jump)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -153,11 +173,8 @@ final class Bubble: NSView {
       ok
       ? NSColor(srgbRed: 0.07, green: 0.38, blue: 0.29, alpha: 1)
       : NSColor(srgbRed: 0.61, green: 0.28, blue: 0.08, alpha: 1)
-    title.stringValue = event.source + "   ·   " + (event.target.isEmpty ? "测试提醒" : "打开会话  ↗")
-    if event.isClaude {
-      let suffix = String(event.target.suffix(4)).uppercased()
-      title.stringValue = event.source + " · " + suffix + " ↗"
-    }
+    title.stringValue = event.heading(hideProject: prefs.bool(forKey: "hideCLIProject"))
+    title.toolTip = title.stringValue
     line.stringValue = event.message
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -175,7 +192,7 @@ final class TerminalAlerts {
   private var poll: Timer?
   private let claude = ClaudeWatcher()
   private var claudePoll: Timer?
-  private var lastClaudeBlock = [String: Double]()
+  private var lastClaudeAlias = [String: Double]()
   private var decoder = EventDecoder()
   private var pending = [Signal]()
   private var recent: [String: (String, Double)] = [:]
@@ -188,7 +205,7 @@ final class TerminalAlerts {
   }
   private let bubble = Bubble()
   private let panel = NSPanel(
-    contentRect: NSRect(x: 0, y: 0, width: 243, height: 76),
+    contentRect: NSRect(x: 0, y: 0, width: 356, height: 76),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   private var last: Signal?
   private var backoff = 0.0
@@ -311,16 +328,16 @@ final class TerminalAlerts {
     var e = incoming
     let now = ProcessInfo.processInfo.systemUptime
     recent = recent.filter { now - $0.value.1 < 60 }
-    lastClaudeBlock = lastClaudeBlock.filter { now - $0.value < 4 }
-    if e.source == "Rex", lastClaudeBlock[e.target] != nil && e.state != "error" { return }
+    lastClaudeAlias = lastClaudeAlias.filter { now - $0.value < 4 }
+    if e.state != "error", lastClaudeAlias[e.key] != nil { return }
     if e.source == "Rex" && e.state == "error" {
-      if var item = current, item.rexBlock == e.target {
+      if var item = current, item.rexBlock == e.target, !item.nested {
         item.state = "error"
         current = item
         bubble.update(item)
         return
       }
-      if let i = pending.firstIndex(where: { $0.rexBlock == e.target }) {
+      if let i = pending.firstIndex(where: { $0.rexBlock == e.target && !$0.nested }) {
         pending[i].state = "error"
         return
       }
@@ -336,16 +353,28 @@ final class TerminalAlerts {
       return
     }
     recent[e.key] = (e.state, now)
-    if let block = e.rexBlock {
-      if e.state == "done" && recent["Rex." + block]?.0 == "error",
+    let aliases = e.aliases
+    if !aliases.isEmpty {
+      if !e.nested, let block = e.rexBlock,
+        e.state == "done" && recent["Rex." + block]?.0 == "error",
         now - (recent["Rex." + block]?.1 ?? 0) < 4
       {
         e.state = "error"
       }
-      lastClaudeBlock[block] = now
-      pending.removeAll { $0.source == "Rex" && $0.target == block }
+      for key in aliases { lastClaudeAlias[key] = now }
+      func duplicate(_ other: Signal) -> Bool {
+        guard aliases.contains(other.key) else { return false }
+        // Other agents can share the same outer Rex block. Keep older alerts and errors.
+        if e.nested && other.source == "Rex" {
+          return other.state != "error" && now - (recent[other.key]?.1 ?? 0) < 4
+        }
+        return true
+      }
+      pending.removeAll { duplicate($0) }
       count()
-      if current?.source == "Rex" && current?.target == block {
+      if let active = current, duplicate(active) {
+        pending.removeAll { $0.key == e.key }
+        count()
         current = e
         last = e
         bubble.update(e)
@@ -381,7 +410,8 @@ final class TerminalAlerts {
     bubble.update(e)
     let screen = pet.boundsOnScreen
     let f = pet.panel.frame
-    let x = min(screen.maxX - 251, max(screen.minX + 8, f.midX - 121))
+    let x = min(
+      screen.maxX - panel.frame.width - 8, max(screen.minX + 8, f.midX - panel.frame.width / 2))
     let y = pet.visible ? (f.maxY + 88 < screen.maxY ? f.maxY + 4 : f.minY - 82) : screen.maxY - 86
     panel.setFrameOrigin(NSPoint(x: x, y: y))
     panel.orderFrontRegardless()
@@ -419,7 +449,7 @@ final class TerminalAlerts {
         if self.current?.token == e.token {
           if let failure {
             self.bubble.line.stringValue = failure
-            self.bubble.title.stringValue = e.source + " · 点击重试"
+            if !e.isClaude { self.bubble.title.stringValue = e.source + " · 点击重试" }
           } else {
             self.dismiss()
           }
@@ -441,11 +471,17 @@ final class TerminalAlerts {
             self.pending.removeAll { $0.source == source }
             self.count()
             if self.last?.source == source { self.last = nil }
-            if source == ClaudeSource.cli { self.lastClaudeBlock.removeAll() }
+            if source == ClaudeSource.cli { self.lastClaudeAlias.removeAll() }
             if self.current?.source == source { self.dismiss() }
           }
         })
     }
+    let hidden = prefs.bool(forKey: "hideCLIProject")
+    menu.addItem(
+      Item("Claude CLI 提醒显示项目名", !hidden) {
+        prefs.set(!hidden, forKey: "hideCLIProject")
+        if let event = self.current { self.bubble.update(event) }
+      })
     for source in ["Rex", "Herdr"] {
       let key = source.lowercased() + "Alerts"
       let enabled = prefs.bool(forKey: key)
@@ -518,9 +554,13 @@ func isFocused(_ info: [String: Any], _ session: String, _ window: String, _ blo
     $0["window_id"] as? String == window && $0["focused_block_id"] as? String == block
   }
 }
-private func route(_ e: Signal, pids: Set<pid_t>) -> RouteResult {
+func route(_ e: Signal, pids: Set<pid_t>) -> RouteResult {
   if e.source == ClaudeSource.gui { return openMagpie(e) }
   if e.source == ClaudeSource.cli {
+    if let pid = e.claudePID, let server = HerdrHost.ancestor(of: pid) {
+      return focusNested(e, pids: pids, server: server)
+    }
+    if e.nested { return RouteResult(failure: "原 Herdr 会话已结束") }
     guard let block = resolveCLI(e) else { return focusTerminal(e) }
     guard let pid = e.claudePID, let process = ClaudeStore().process(pid),
       process.sessionId == e.target, process.startedAt == e.started, rexHas(pid, in: block)
