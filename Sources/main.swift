@@ -228,6 +228,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var pets = [Pet]()
   let bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   var timer: Timer?
+  let sessions = SessionCenter()
   lazy var alerts = TerminalAlerts()
   lazy var playground = Playground()
   let director = Director()
@@ -249,6 +250,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       for pet in self.pets where !self.playground.contains(pet) { pet.tick(now) }
     }
     timer?.tolerance = 0.008
+    sessions.start()
+    if CommandLine.arguments.contains("--sessions") { sessions.show(near: nil) }
     alerts.start()
     updater.start()
   }
@@ -277,6 +280,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
+    menu.addItem(Item("Agent 会话…") { self.sessions.show(near: active.flatMap { self.pets[$0].panel.frame }) })
+    menu.addItem(.separator())
     let actions = menu.group("日常动作")
     for (i, name) in ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"].enumerated() {
       actions.addItem(
@@ -380,6 +385,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 if CommandLine.arguments.contains("--verify") {
   verifyRims()
+  testSessions()
   testAlerts()
   try testClaude()
   testUpdates()

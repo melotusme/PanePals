@@ -20,6 +20,7 @@ struct ClaudeProcess: Decodable {
   let statusUpdatedAt: Int64?
   let status: String?
   let hostSessionId: String?
+  var name: String? = nil
   var cwd: String? = nil
   var project: String? {
     guard let cwd, cwd.hasPrefix("/"), cwd != home.path,
@@ -72,6 +73,7 @@ struct ClaudeProcess: Decodable {
 }
 
 struct MagpieRecord: Decodable {
+  var title: String? = nil
   let sessionId: String
   let cliSessionId: String?
   let isArchived: Bool?
@@ -197,15 +199,19 @@ final class ClaudeWatcher {
   init(store: ClaudeStore = ClaudeStore()) { self.store = store }
   func poll(_ emit: @escaping (Signal) -> Void) {
     guard !pending else { return }
-    let cli = ClaudeSource.enabled(ClaudeSource.cli)
-    let gui = ClaudeSource.enabled(ClaudeSource.gui)
+    let collect = prefs.bool(forKey: "sessionTracking")
+    let cli = collect || ClaudeSource.enabled(ClaudeSource.cli)
+    let gui = collect || ClaudeSource.enabled(ClaudeSource.gui)
     if !cli && !gui && !readCLI && !readGUI { return }
     pending = true
     queue.async {
       let changes = self.scan(cli: cli, gui: gui)
       DispatchQueue.main.async {
         self.pending = false
-        for change in changes where ClaudeSource.enabled(change.source) { emit(change) }
+        for change in changes {
+          controller.sessions.record(change)
+          if ClaudeSource.enabled(change.source) { emit(change) }
+        }
       }
     }
   }
@@ -240,7 +246,7 @@ final class ClaudeWatcher {
           changes.append(
             Signal(
               source: ClaudeSource.gui, target: item.sessionId, state: state,
-              session: item.cliSessionId))
+              session: item.cliSessionId, conversation: item.title))
         }
       }
       priorFiles = fresh
@@ -258,14 +264,14 @@ final class ClaudeWatcher {
           && !changes.contains(where: { $0.target == id })
         {
           changes.append(
-            Signal(source: ClaudeSource.gui, target: id, state: state, session: process.sessionId))
+            Signal(source: ClaudeSource.gui, target: id, state: state, session: process.sessionId, conversation: process.name))
         }
       } else if readCLI {
         changes.append(
           Signal(
             source: ClaudeSource.cli, target: process.sessionId, state: state,
             session: process.sessionId, claudePID: process.pid, started: process.startedAt,
-            project: process.project))
+            project: process.project, conversation: process.name))
       }
     }
     readCLI = cli

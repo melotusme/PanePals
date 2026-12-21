@@ -64,6 +64,19 @@ macOS 包采用本地临时签名，未经过 Apple 公证。Windows 包未做 A
 
 组合由本机的两套 24 帧 PNG 合成，作为单个可选项占用一个桌宠位置，使用 1536 × 1872 WebP 的九行标准动作表，支持双人走动、击掌、牵手跳跃等。两个角色共享客户端给单个桌宠分配的尺寸与动画状态。带器材的游乐场由 PanePals 独立窗口播放。Linux 版当前保留原有独立动作。
 
+## Agent 会话（macOS）
+
+右键桌宠或点击菜单栏爱心，选择「Agent 会话…」。窗口优先显示在桌宠上方，可以移动、调整大小或关闭。首次打开请开启「接收新活动」。关闭窗口继续接收，关掉开关则暂停。只收录启用后观察到活动的会话，首次接入不导入历史。列表显示来源、名称、最近活动时间和最后上报的状态。来源没提供名称时使用项目名或标识末尾几位。
+
+可按名称或来源搜索，按来源、状态筛选，按最近活动、名称、来源或状态排序。每页默认 20 条，记住每页条数、排序字段和方向。点击垃圾桶仅移除 PanePals 中的这一行，保留原始记录和正在执行的任务。带轮次标识的会话在新一轮活动时重新显示。仅上报状态的来源需要观察到上一轮结束和下一次开始。重启后保留列表，未确认的进行中或待确认状态标为「待更新」。
+
+- Codex 读取本机 `~/.codex/state_5.sqlite` 和 `thread_history_1.sqlite` 中的标题、标识、时间和轮次状态，排除归档和子会话。等待授权时如果客户端仍标记为进行中，列表也显示进行中。OpenCode 从 `~/.local/share/opencode/opencode.db` 的最新消息元数据判断完成、出错或进行中。两者约每 2 秒检查一次，无需启动 Orca。
+- Claude CLI 和 Claude Magpie 使用下文所述的本机状态文件。开启会话接收即可监听，气泡开关独立。Rex 和 Herdr 需开启对应的终端提醒，按窗口或面板记录事件。
+- Orca 运行时约每 8 秒调用本机 Orca 的 `agent list --json`，仅接收有会话标识和更新时间的本地 Agent。返回值可能包含最近回复，PanePals 不保存该字段。不同来源的标识不通用，同一对话通过两个来源上报时可能出现两行。轮询可能漏掉短暂变化，来源离线或客户端格式变化时，显示的最后状态可能已过时。
+- 其他工具可用本地适配器向 `~/Library/Application Support/PanePals/Events/` 写入 JSON。每个会话使用独立文件，原子替换，文件上限 16 KiB。示例为 `{"agent":"Example","session":"demo","title":"整理文档","state":"working","turn":"1","updatedAt":1790000000000}`。使用稳定的 session，每轮更换 turn，updatedAt 填写当前 Unix 毫秒。state 支持 working、blocked、done、error、stopped、idle。适配器自行清理文件。
+
+列表文件 `~/Library/Application Support/PanePals/sessions.json` 仅保存在本机，包含会话名称、来源、标识、轮次、状态和时间。名称可能来自首条提问，分享屏幕时请注意。移除后只保留用于抑制重复上报的标识和状态。不会修改 Agent 的会话库或安装 Hook。
+
 ## 提醒和跳转
 
 **显示终端层级** 默认关闭，新装和从旧版升级均生效。macOS 在菜单栏爱心或桌宠右键菜单中设置，Linux 在桌宠右键菜单中设置。关闭后，气泡、悬浮提示、跳转错误和菜单隐藏终端工具名，Rex 和 Herdr 的提醒开关分别显示为「终端窗口」和「终端面板」。开启后恢复工具名。切换立即更新当前气泡，不改变提醒来源、排队和跳转。点击打开的应用窗口及其他应用自己的通知仍可能显示工具名。
@@ -82,7 +95,7 @@ macOS 包采用本地临时签名，未经过 Apple 公证。Windows 包未做 A
 - **Rex → Herdr → Claude** 在 macOS 上开启「Claude CLI 桌宠提醒」即可。支持本机 Herdr 默认会话与命名会话，要求 Herdr 能识别前台 Claude、只有一个连接该会话的本地客户端、Rex 已开启 Remote Control。点击时核对 Claude 进程、Herdr 前台进程和本机 Unix 套接字连接，切换 Rex 窗口及分屏，再聚焦并回读 Herdr 面板。连接不唯一、进程结束或无法验证时保留气泡。已用 Herdr 0.9.5 测试。
 - **项目与去重** 默认气泡显示「Claude · example · ABCD ↗」，开启「显示终端层级」后可见「Claude · Rex › Herdr · example · ABCD ↗」。项目名取自 CLI 工作目录的最后一级，可单独取消「Claude CLI 提醒显示项目名」以仅显示「Claude · ABCD ↗」。隐藏层级时，含有独立 Rex 或 Herdr 字样的项目名也会省略。同一项目的不同 Claude 会话分别排队。识别到对应目标时合并 Rex 和默认 Herdr 的重复提醒，后到的普通通知抑制 4 秒。共享分屏的 Rex 错误单独保留。
 - **Claude Magpie** 支持由 Magpie 创建的独立 Claude Desktop 启动器中的本地 Code 会话。点击后向启动器内的客户端发送精确的本地会话链接，回读该会话的聚焦时间。已归档、标识冲突或未确认聚焦时保留提醒供重试。普通 Claude 聊天、Cowork、云端会话不在支持范围。
-- **本地数据** 每约 0.7 秒检查会话状态文件。CLI 默认使用 `~/.claude/sessions`，也支持启动 PanePals 时指定 `CLAUDE_CONFIG_DIR`。Magpie 使用 `~/.claude-magpie-desktop/sessions` 和 `~/Library/Application Support/Claude-Magpie-3p/claude-code-sessions`。仅在本机处理项目目录、定位所需的标识、进程、连接、状态和时间字段，不修改 Claude 配置、Hooks、API 地址或会话文件。关闭相应开关即可停止监听。
+- **本地数据** 每约 0.7 秒检查会话状态文件。CLI 默认使用 `~/.claude/sessions`，也支持启动 PanePals 时指定 `CLAUDE_CONFIG_DIR`。Magpie 使用 `~/.claude-magpie-desktop/sessions` 和 `~/Library/Application Support/Claude-Magpie-3p/claude-code-sessions`。仅在本机处理项目目录、定位所需的标识、进程、连接、状态和时间字段，不修改 Claude 配置、Hooks、API 地址或会话文件。关闭相应气泡提醒和「接收新活动」即可停止监听。
 - **兼容性** 依赖客户端提供的本地状态字段和深链。短暂的中间状态可能漏过。已在 Claude Code 2.1.353 和 Claude Magpie 内置 Claude Desktop 18.57950.2 上验证，其他版本可能有差异。
 
 ## 添加形象

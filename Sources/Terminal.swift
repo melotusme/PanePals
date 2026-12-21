@@ -52,6 +52,7 @@ struct Signal {
   var started: Int64? = nil
   var rexBlock: String? = nil
   var project: String? = nil
+  var conversation: String? = nil
   var nested = false
   var herdrPane: NestedPane? = nil
   var aliases: Set<String> {
@@ -385,6 +386,7 @@ final class TerminalAlerts {
     }
   }
   private func receive(_ incoming: Signal) {
+    if !incoming.isClaude { controller.sessions.record(incoming) }
     var e = incoming
     let now = ProcessInfo.processInfo.systemUptime
     recent = recent.filter { now - $0.value.1 < 60 }
