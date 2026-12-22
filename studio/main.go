@@ -14,13 +14,6 @@ func main() {
 	if len(a) < 3 || len(a) > 4 {
 		os.Exit(2)
 	}
-	if a[0] == "poses" && a[1] == "jump" && len(a) == 3 {
-		f, err := play.LoadScene(a[2], play.Fly)
-		if err != nil || play.WriteJump(os.Stdout, f) != nil {
-			os.Exit(3)
-		}
-		return
-	}
 	n := -1
 	if a[0] != "pair" && a[0] != "orca" {
 		var err error

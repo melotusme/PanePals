@@ -8,7 +8,9 @@ func testSessions() {
   precondition(PetGesture.offset(point, mode: .command, horizontal: true) == point)
   precondition(PetMode([.control, .shift]) == .control && PetMode(.command) == .command)
   precondition(
-    PetGesture.arc(0) == 0 && PetGesture.arc(1) == 0 && abs(PetGesture.arc(0.5) - 1) < 0.001)
+    PetGesture.arc(0) == 0 && PetGesture.arc(1) == 0
+      && PetGesture.arc(31.0 / 64) == 0 && PetGesture.arc(48.0 / 64) == 0
+      && abs(PetGesture.arc(39.5 / 64) - 1) < 0.001)
   let screen = NSRect(x: -1200, y: 20, width: 1200, height: 760)
   let pet = NSRect(x: -160, y: 60, width: 154, height: 170)
   let size = NSSize(width: 288, height: 148)

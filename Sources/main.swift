@@ -58,7 +58,6 @@ final class Pet: NSImageView {
   init(_ i: Int) {
     index = i
     frames = packs[i].frames
-    packs[i].jump.prepare(packs[i].dir)
     super.init(frame: .zero)
     imageScaling = .scaleProportionallyUpOrDown
     image = frames[0]

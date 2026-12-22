@@ -20,8 +20,9 @@ ctypes.CDLL("libgtk4-layer-shell.so.0")
 os.environ.setdefault('GSK_RENDERER','cairo')
 import gi
 gi.require_version("Gtk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk4LayerShell", "1.0")
-from gi.repository import Gtk, Gdk, GLib, Gtk4LayerShell as Layer
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Gtk4LayerShell as Layer
 
 BASE = Path(__file__).resolve().parent
 PREF = Path.home()/".config/panepals/settings.json"
@@ -84,6 +85,7 @@ class Pet:
         self.pos=settings.get(self.key,[18+i*154,18])
         self.place(*self.pos)
         self.sleeping=False
+        self.hop_timer=0
         self.action(0)
         GLib.timeout_add(100,self.tick)
 
@@ -117,14 +119,32 @@ class Pet:
           [21]*6+[22]*4+[21]*4+[22]*4+[23]*17,
           [18]*5+[19]*6+[20]*5+[19]*4+[20]*8,
           list(range(9,15))*3]
+        if self.hop_timer:
+            GLib.source_remove(self.hop_timer)
+            self.hop_timer=0
         self.sleeping=n==3
         self.seq=sequences[n]
         self.next_event=time.monotonic()+random.uniform(24,50)
         self.blink=time.monotonic()+random.uniform(2,5)
         self.last=-1
+        if n==4 and len(self.frames)==24+64:
+            self.seq=[]
+            self.hop_index=0
+            self.hop_tick()
+            self.hop_timer=GLib.timeout_add(40,self.hop_tick)
+
+    def hop_tick(self):
+        if self.hop_index>=64:
+            self.hop_timer=0
+            self.picture.set_from_paintable(self.frames[0])
+            self.last=0
+            return False
+        self.picture.set_from_paintable(self.frames[24+self.hop_index])
+        self.hop_index+=1
+        return True
 
     def tick(self):
-        if not self.window.get_visible():
+        if self.hop_timer or not self.window.get_visible():
             return True
         now=time.monotonic()
         if self.seq:
@@ -281,6 +301,33 @@ MCowBQYDK2VwAyEAO3q9VcGeLhISq6MHf1P6JCcZA1VCFyGPXfO41F8RDUE=
 """
 ASSET="panepals.py"
 
+def jump_drawings(folder):
+    drawings=[]
+    try:
+        for page in range(8):
+            path=folder/f"hop-{page}.png"
+            if path.is_symlink() or not path.is_file() or path.stat().st_size>4<<20:
+                return []
+            with path.open("rb") as stream:
+                header=stream.read(24)
+            if (header[:8]!=bytes.fromhex("89504e470d0a1a0a")
+                    or int.from_bytes(header[16:20],"big")!=1152
+                    or int.from_bytes(header[20:24],"big")!=624):
+                return []
+            sheet=GdkPixbuf.Pixbuf.new_from_file(str(path))
+            if sheet.get_width()!=1152 or sheet.get_height()!=624:
+                return []
+            for i in range(8):
+                cell=sheet.new_subpixbuf(i%4*288,i//4*312,288,312)
+                if cell.get_has_alpha():
+                    sample=cell.scale_simple(32,32,GdkPixbuf.InterpType.BILINEAR)
+                    if max(sample.get_pixels()[3::4])<32:
+                        return []
+                drawings.append(Gdk.Texture.new_for_pixbuf(cell))
+    except (GLib.Error,OSError,ValueError):
+        return []
+    return drawings
+
 def load():
     packs=[]
     folder=BASE/"Packs"
@@ -308,6 +355,7 @@ def load():
                 if header[:8]!=bytes.fromhex("89504e470d0a1a0a") or max(int.from_bytes(header[p:p+4],"big") for p in (16,20))>1024:
                     raise ValueError()
                 images.append(Gdk.Texture.new_from_filename(str(path)))
+            images.extend(jump_drawings(d))
             packs.append((d.name,name,images))
         except (GLib.Error,OSError,KeyError,TypeError,ValueError):
             continue

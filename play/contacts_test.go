@@ -1,11 +1,14 @@
 package play
 
 import (
-	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -95,23 +98,48 @@ func TestSillPortrait(t *testing.T) {
 }
 
 func TestJumpStrip(t *testing.T) {
-	var strip bytes.Buffer
-	if err := WriteJump(&strip, testCast()[0]); err != nil || strip.Len() != 0 {
-		t.Fatal("mascot must keep supplied art")
+	dir := t.TempDir()
+	if LoadDailyJump(dir) != nil {
+		t.Fatal("unexpected frames for a basic pack")
 	}
-	f := image.NewRGBA(image.Rect(0, 0, 384, 416))
-	draw.Draw(f, image.Rect(72, 20, 320, 398), image.NewUniform(color.RGBA{100, 210, 90, 255}), image.Point{}, draw.Src)
-	f.SetRGBA(191, 366, color.RGBA{})
-	if err := WriteJump(&strip, Frames{0: f, 9: f, 16: f}); err != nil {
-		t.Fatal(err)
+	write := func(page int, missing bool) {
+		im := image.NewRGBA(image.Rect(0, 0, 1152, 624))
+		for n := range 8 {
+			if missing && n == 6 {
+				continue
+			}
+			r := image.Rect(50, 78, 201, 296).Add(image.Pt(n%4*288, n/4*312))
+			draw.Draw(im, r, image.NewUniform(color.RGBA{uint8(page*8 + n), 4, 8, 255}), image.Point{}, draw.Src)
+		}
+		f, err := os.Create(filepath.Join(dir, fmt.Sprintf("hop-%d.png", page)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = png.Encode(f, im); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	const size = 288 * 312 * 4
-	if strip.Len() != 17*size {
-		t.Fatal("incomplete jump strip")
+	for n := range 7 {
+		write(n, false)
 	}
-	for n := 1; n < 17; n++ {
-		if bytes.Equal(strip.Bytes()[(n-1)*size:n*size], strip.Bytes()[n*size:(n+1)*size]) {
-			t.Fatal("stalled jump at", n)
+	if LoadDailyJump(dir) != nil {
+		t.Fatal("accepted partial jump")
+	}
+	write(7, true)
+	if LoadDailyJump(dir) != nil {
+		t.Fatal("accepted an empty drawing")
+	}
+	write(7, false)
+	poses := LoadDailyJump(dir)
+	if len(poses) != 64 {
+		t.Fatal(len(poses))
+	}
+	for n, im := range poses {
+		if im.Rect != image.Rect(0, 0, 288, 312) || im.RGBAAt(50, 295).R != uint8(n) || im.RGBAAt(50, 295).A != 255 || im.RGBAAt(50, 296).A != 0 {
+			t.Fatal("changed registration or order", n)
 		}
 	}
 }

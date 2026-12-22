@@ -1,36 +1,50 @@
 import Cocoa
+import ImageIO
 
-// Precompute only the articulated poses, never a whole movie. The frames
-// belong to this pack instance and disappear on reload. Non-human packs
-// and unavailable helpers keep the supplied jump cells.
-final class JumpPoses {
-  private(set) var frames = [NSImage]()
-  private static let queue = DispatchQueue(label: "PanePals.jump", qos: .utility)
+// The margins are part of each drawing. A whole sheet is decoded once,
+// and all 64 crops must be available before the first frame is shown.
+struct JumpPoses {
+  static let count = 64
+  static let fps = 25.0
+  let frames: [NSImage]
 
-  func prepare(_ dir: URL?) {
-    guard let dir else { return }
-    Self.queue.async { [weak self] in
-      guard self != nil else { return }
-      let process = Process()
-      let pipe = Pipe()
-      process.executableURL = Playground.helper
-      process.arguments = ["poses", "jump", dir.path]
-      process.standardOutput = pipe
-      do { try process.run() } catch { return }
-      let reader = pipe.fileHandleForReading
-      defer { try? reader.close() }
-      var strip = [CGImage]()
-      for _ in 0...16 {
-        guard let frame = Playground.readFrame(from: reader, width: 288, height: 312) else { return }
-        strip.append(frame.1)
-      }
-      process.waitUntilExit()
-      guard process.terminationStatus == 0 else { return }
-      let images = strip
-      DispatchQueue.main.async { [weak self] in
-        self?.frames = images.map { NSImage(cgImage: $0, size: NSSize(width: 384, height: 416)) }
+  init(dir: URL) {
+    frames = Self.load(dir)
+  }
+
+  private static func load(_ dir: URL) -> [NSImage] {
+    var result = [NSImage]()
+    let visible = CGContext(
+      data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    guard let visible, let pixels = visible.data else { return [] }
+    let sample = CGRect(x: 0, y: 0, width: 32, height: 32)
+    for page in 0..<(count / 8) {
+      guard let url = Pack.file(dir, "hop-\(page).png", limit: 4 << 20),
+        let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        CGImageSourceGetType(src) as String? == "public.png",
+        let meta = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
+        meta[kCGImagePropertyPixelWidth as String] as? Int == 1152,
+        meta[kCGImagePropertyPixelHeight as String] as? Int == 624,
+        let sheet = CGImageSourceCreateImageAtIndex(
+          src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+      else { return [] }
+      for i in 0..<8 {
+        let cell = CGRect(x: (i % 4) * 288, y: (i / 4) * 312, width: 288, height: 312)
+        guard let frame = sheet.cropping(to: cell) else { return [] }
+        visible.clear(sample)
+        visible.draw(frame, in: sample)
+        guard UnsafeRawBufferPointer(start: pixels, count: 32 * 32 * 4).contains(where: { $0 >= 32 })
+        else { return [] }
+        result.append(NSImage(cgImage: frame, size: NSSize(width: 384, height: 416)))
       }
     }
+    return result
+  }
+
+  static func flight(_ progress: CGFloat) -> CGFloat {
+    let t = min(1, max(0, (progress * CGFloat(count) - 31) / 17))
+    return 4 * t * (1 - t)
   }
 }
 
@@ -47,15 +61,21 @@ enum DailyMotion: Int {
     var scale: CGFloat = 1
 
     var jumpIndex: Int?
+    var landingAdjustment: CGFloat = 0
 
     func image(_ frames: [NSImage], facing: Int = 1, jump: JumpPoses? = nil) -> NSImage {
       let frame: NSImage
+      let offset: CGFloat, zoom: CGFloat
       if let i = jumpIndex, let jump, jump.frames.indices.contains(i) {
         frame = jump.frames[i]
+        offset = landingAdjustment
+        zoom = 1
       } else {
         frame = frames[slot]
+        offset = lift
+        zoom = scale
       }
-      if facing >= 0 && lift == 0 && scale == 1 { return frame }
+      if facing >= 0 && offset == 0 && zoom == 1 { return frame }
       return NSImage(size: frame.size, flipped: false) { rect in
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -67,14 +87,14 @@ enum DailyMotion: Int {
         }
         frame.draw(
           in: NSRect(
-            x: rect.width * (1 - scale) / 2, y: rect.height * lift,
-            width: rect.width * scale, height: rect.height * scale))
+            x: rect.width * (1 - zoom) / 2, y: rect.height * offset,
+            width: rect.width * zoom, height: rect.height * zoom))
         return true
       }
     }
   }
 
-  var duration: Double { self == .walk ? 2.16 : 2.20 }
+  var duration: Double { self == .walk ? 2.16 : Double(JumpPoses.count) / JumpPoses.fps }
   static let strideDistance = 18.0 * 0.085
 
   func pose(at seconds: Double, reduced: Bool) -> Pose {
@@ -93,29 +113,21 @@ enum DailyMotion: Int {
         distance: phase * 0.085, lift: lift, scale: 0.988)
     }
 
-    // Rise from sitting, stand, compress, extend and tuck in flight, then
-    // cushion the landing before returning to the seated pose. Keep the
-    // same scale throughout the flight, reserving room even for full cells.
-    let height = reduced ? 0.025 : 0.10
-    let scale = 1 - height
-    // The same progression is traversed in reverse after contact.
-    // All grounded poses use the same baseline.
-    func smooth(_ phase: Double) -> Double {
-      let u = min(1, max(0, phase))
-      return u * u * (3 - 2 * u)
+    // Sample the same single forward pass in the menu, gestures and review.
+    let i = min(JumpPoses.count - 1, Int(t * JumpPoses.fps + 1e-8))
+    let flight = JumpPoses.flight(t / duration)
+    // Packs without the sequence keep their intact, original poses.
+    let slot: Int
+    switch i {
+    case 0...5, 59...: slot = 0
+    case 6...28, 50...58: slot = 15
+    case 35...44: slot = 17
+    default: slot = 16
     }
-    let flight = min(1, max(0, (t - 0.68) / 0.56))
-    let straighten = smooth((t - 0.49) / 0.19) - smooth((t - 1.24) / 0.16)
-    let ready = smooth(t / 0.28) - smooth((t - 0.32) / 0.17)
-    let settle = smooth((t - 1.40) / 0.21) - smooth((t - 1.61) / 0.19)
-    let tuck = smooth(flight / 0.46) - smooth((flight - 0.54) / 0.46)
-    if t < 1.80 {
-      let index = Int((8 * (straighten + tuck) + 3 * (ready + settle)).rounded())
-      let slot = straighten < 0.5 ? 15 : (tuck > 0.4 ? 17 : 16)
-      return Pose(
-        slot: slot, lift: height * 4 * flight * (1 - flight), scale: scale, jumpIndex: index)
-    }
-    return Pose(slot: 2)
+    let lift = reduced ? 0.025 : 0.10
+    return Pose(
+      slot: slot, lift: lift * flight, scale: slot == 0 ? 1 : 1 - lift, jumpIndex: i,
+      landingAdjustment: reduced ? -0.067 * JumpPoses.flight(CGFloat(i) / CGFloat(JumpPoses.count)) : 0)
   }
 }
 
@@ -123,11 +135,11 @@ func verifyDailyMotion() {
   for reduced in [false, true] {
     for animation in [DailyMotion.jump, .walk] {
       var previous = 0.0
-      for i in 0...220 {
+      for i in 0...Int(animation.duration * 100) {
         let pose = animation.pose(at: Double(i) / 100, reduced: reduced)
         precondition(
           (0..<24).contains(pose.slot) && pose.lift >= 0 && pose.lift + pose.scale <= 1.00001)
-        if let index = pose.jumpIndex { precondition((0...16).contains(index)) }
+        if let index = pose.jumpIndex { precondition((0..<JumpPoses.count).contains(index)) }
         precondition(pose.distance >= previous && pose.distance - previous < 0.009)
         previous = pose.distance
       }
@@ -135,6 +147,19 @@ func verifyDailyMotion() {
     }
   }
   let jump = DailyMotion.jump
-  precondition(jump.pose(at: 0.96, reduced: false).slot == 17)
-  precondition(jump.pose(at: 1.25, reduced: false).lift == 0)
+  for fps in [25.0, 30.0] {
+    for reduced in [false, true] {
+      var last = -1
+      for n in 0...Int(ceil(jump.duration * fps)) {
+        let pose = jump.pose(at: Double(n) / fps, reduced: reduced)
+        let i = pose.jumpIndex!
+        precondition(i == last || i == last + 1)
+        if i < 31 || i >= 48 { precondition(pose.lift == 0) }
+        last = i
+      }
+      precondition(last == JumpPoses.count - 1)
+    }
+  }
+  precondition(jump.pose(at: 1.58, reduced: false).slot == 17)
+  precondition(jump.pose(at: 1.92, reduced: false).lift == 0)
 }

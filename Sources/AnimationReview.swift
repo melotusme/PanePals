@@ -23,10 +23,14 @@ final class AnimationReview: NSWindow {
   private let jumpToNote = NSButton()
   private var seekTarget: Int?
   private var frameNumber = -1 {
-    didSet { elapsed.stringValue = Self.stamp(frameNumber) }
+    didSet { elapsed.stringValue = stamp(frameNumber) }
   }
-  private static func stamp(_ frame: Int) -> String {
-    String(format: "%.2f 秒", Double(max(0, frame)) / 30)
+  private var reviewingJump: Bool {
+    index == Self.scenes.count + DailyMotion.jump.rawValue
+  }
+  private var fps: Double { reviewingJump ? JumpPoses.fps : 30 }
+  private func stamp(_ frame: Int) -> String {
+    String(format: "%.2f 秒", Double(max(0, frame)) / fps)
   }
   private let slow = NSButton(checkboxWithTitle: "半速", target: nil, action: nil)
   private let pause = NSButton()
@@ -156,10 +160,16 @@ final class AnimationReview: NSWindow {
 
   @objc private func replay() { playFrom(nil) }
 
+  // Persist times in the original 30 Hz units for existing notes and
+  // offline readers. Rounding both ways preserves every 25 Hz drawing.
+  private func reviewFrame(_ stored: Int) -> Int {
+    Int((Double(min(max(0, stored), Int(Int32.max))) * fps / 30).rounded())
+  }
+
   @objc private func revisit() {
     guard let frame = prefs.dictionary(forKey: noteKey)?["frame"] as? Int,
       frame >= 0, frame <= Int32.max else { return }
-    playFrom(frame)
+    playFrom(reviewFrame(frame))
   }
 
   private func playFrom(_ markedFrame: Int?) {
@@ -221,7 +231,7 @@ final class AnimationReview: NSWindow {
   @objc private func schedule() {
     timer?.invalidate()
     timer = Timer.scheduledTimer(
-      withTimeInterval: (slow.state == .on ? 2.0 : 1.0) / 30,
+      withTimeInterval: (slow.state == .on ? 2.0 : 1.0) / fps,
       repeats: true
     ) { [weak self] _ in
       guard let self, !self.paused else { return }
@@ -261,12 +271,14 @@ final class AnimationReview: NSWindow {
 
   // Reuse the desktop pose sequence without moving or saving the real pet.
   private func dailyImage(_ action: Int) -> NSImage {
-    let time = Double(dailyFrame) / 30
+    let time = Double(dailyFrame) / fps
     var pose = DailyMotion.Pose(slot: 0)
     var offset = 0.0
     var facing = 1
     if let motion = DailyMotion(rawValue: action) {
-      let t = time.truncatingRemainder(dividingBy: motion.duration + 0.64)
+      let t = motion == .jump
+        ? Double(dailyFrame % JumpPoses.count) / JumpPoses.fps
+        : time.truncatingRemainder(dividingBy: motion.duration + 0.64)
       if t <= motion.duration {
         pose = motion.pose(at: t, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
       }
@@ -336,11 +348,12 @@ final class AnimationReview: NSWindow {
     advancePending = cursor < 0
     let key = noteKey
     let frame = max(0, frameNumber)
+    let storedFrame = Int((Double(frame) * 30 / fps).rounded())
     let saved = prefs.dictionary(forKey: key)
     let alert = NSAlert()
     alert.messageText = caption.stringValue
-    let previous = (saved?["frame"] as? Int).map { "上次标注在 " + Self.stamp($0) + "。" } ?? ""
-    alert.informativeText = previous + "保存时会将本地备注标在当前的 " + Self.stamp(frame) + "，仅对应当前动画和角色组合。"
+    let previous = (saved?["frame"] as? Int).map { "上次标注在 " + stamp(reviewFrame($0)) + "。" } ?? ""
+    alert.informativeText = previous + "保存时会将本地备注标在当前的 " + stamp(frame) + "，仅对应当前动画和角色组合。"
     let editor = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
     editor.placeholderString = "记录需要调整的动作"
     editor.stringValue = saved?["text"] as? String ?? ""
@@ -352,7 +365,7 @@ final class AnimationReview: NSWindow {
     alert.beginSheetModal(for: self) { [weak self] response in
       let text = editor.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
       if response == .alertFirstButtonReturn && !text.isEmpty {
-        prefs.set(["text": text, "frame": frame], forKey: key)
+        prefs.set(["text": text, "frame": storedFrame], forKey: key)
       } else if response == .alertThirdButtonReturn {
         prefs.removeObject(forKey: key)
       }

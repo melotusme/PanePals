@@ -194,19 +194,21 @@ final class PetGesture {
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let stride = f.height * (large ? 0.92 : 0.32) * (reduced ? 0.25 : 1)
     let dx = min(b.maxX - f.maxX, max(b.minX - f.minX, stride * facing))
-    let rise = min(max(0, b.maxY - f.maxY), f.height * (large ? 0.62 : 0.30)) * (reduced ? 0 : 1)
+    // The drawings include the first tenth of a panel height of lift.
+    // Only the extra height needs free screen space above the pet.
+    let rise = min(max(0, b.maxY - f.maxY), f.height * (large ? 0.52 : 0.20)) * (reduced ? 0 : 1)
     pet.nap = false
     pet.queue = []
     pet.next = 0
     motion = Motion(
-      start: f.origin, time: ProcessInfo.processInfo.systemUptime, duration: large ? 0.86 : 0.56,
+      start: f.origin, time: ProcessInfo.processInfo.systemUptime,
+      duration: jump ? DailyMotion.jump.duration : (large ? 0.86 : 0.56),
       dx: jump ? 0 : dx, height: jump ? rise : 0, steps: jump ? 0 : (large ? 12 : 6))
     pet.direction = facing < 0 ? -1 : 1
   }
 
   static func arc(_ progress: CGFloat) -> CGFloat {
-    let t = min(1, max(0, (progress - 0.14) / 0.72))
-    return 4 * t * (1 - t)
+    JumpPoses.flight(progress)
   }
 
   func animate(_ pet: Pet, _ now: Double) -> Bool {
@@ -217,7 +219,9 @@ final class PetGesture {
     let t = CGFloat(min(1, max(0, (now - m.time - delay) / m.duration)))
     if m.steps == 0 {
       pet.panel.setFrameOrigin(CGPoint(x: m.start.x, y: m.start.y + m.height * Self.arc(t)))
-      pet.image = pet.frames[t < 0.14 || t >= 0.86 ? 15 : (t < 0.32 || t >= 0.69 ? 16 : 17)]
+      let pose = DailyMotion.jump.pose(
+        at: t * m.duration, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      pet.image = pose.image(pet.frames, jump: packs[pet.index].jump)
     } else {
       pet.panel.setFrameOrigin(CGPoint(x: m.start.x + m.dx * t * t * (3 - 2 * t), y: m.start.y))
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)

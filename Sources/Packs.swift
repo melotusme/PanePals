@@ -7,7 +7,7 @@ struct Pack {
   let id, name: String
   let dir: URL?
   let frames: [NSImage]
-  let jump = JumpPoses()
+  let jump: JumpPoses
   var companion: Bool {
     guard let dir else { return false }
     return Self.file(dir, "spritesheet.webp", limit: 16 << 20) != nil
@@ -43,7 +43,7 @@ struct Pack {
       else { return nil }
       frames.append(NSImage(cgImage: cg, size: .zero))
     }
-    return Pack(id: info.id, name: info.displayName, dir: dir, frames: frames)
+    return Pack(id: info.id, name: info.displayName, dir: dir, frames: frames, jump: JumpPoses(dir: dir))
   }
   static func all(in root: URL) -> [Pack] {
     let dirs =
@@ -59,6 +59,9 @@ struct Pack {
     if pack.companion { names.append("spritesheet.webp") }
     if includeFrames {
       names += (0..<24).map { "\($0).png" }
+      if pack.jump.frames.count == JumpPoses.count {
+        names += (0..<(JumpPoses.count / 8)).map { "hop-\($0).png" }
+      }
       let cels = [
         "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite", "kitehelp",
         "tai-a", "tai-b", "tai-c", "tai-d", "baji", "baji-b", "fly", "scoot", "garden",

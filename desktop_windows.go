@@ -84,6 +84,8 @@ type pet struct {
 	seq             []int
 	wait, step, dir int
 	last            int
+	jump            []*image.RGBA
+	jumpFrame       int // 1-based while playing, zero for the normal pose sequence
 }
 
 var pets []*pet
@@ -114,6 +116,13 @@ func (p *pet) size(m monitorInfo) {
 func (p *pet) draw(n int, mirror bool) {
 	p.paint(frames[p.idx][n], p.pos, pt{p.w, p.h}, mirror)
 	p.last = n
+}
+func (p *pet) redraw() {
+	if p.jumpFrame > 0 {
+		p.paint(p.jump[p.jumpFrame-1], p.pos, pt{p.w, p.h}, false)
+		return
+	}
+	p.draw(p.last, false)
 }
 func (p *pet) paint(im image.Image, pos, size pt, mirror bool) {
 	width, height := size.x, size.y
@@ -168,7 +177,7 @@ func resizeAll(n int) {
 	}
 	for _, p := range pets {
 		p.moveHome()
-		p.draw(p.last, false)
+		p.redraw()
 	}
 }
 
@@ -266,7 +275,7 @@ func automatic() {
 		if p == nil || !p.shown {
 			continue
 		}
-		if p.nap || p.step > 0 || len(p.seq) > 0 {
+		if p.nap || p.step > 0 || p.jumpFrame > 0 || len(p.seq) > 0 {
 			return
 		}
 		actors = append(actors, p)
@@ -577,6 +586,9 @@ func (p *pet) participants() []*pet {
 }
 func begin(actors []*pet, kind int, edge *target, automated bool) {
 	stopShow()
+	for _, actor := range actors {
+		actor.stopJump()
+	}
 	p := actors[0]
 	a := monitor(p.hwnd).Work
 	w := min(max(480, p.h*3), a.r-a.l-12, (a.b-a.t-12)*3/2, 1728)
@@ -642,11 +654,35 @@ func stopShow() {
 
 var actions = [][]int{{3, 4, 3, 4, 3}, {1, 2, 3, 5, 5, 5, 5, 5, 5, 5, 2}, {8, 8, 8, 8, 8, 8, 8, 8, 8, 8}, {6, 6, 6, 6, 6, 7}, {}, {21, 21, 21, 22, 22, 21, 22, 23, 23, 23, 23, 23, 23}, {15, 16, 17, 17, 16, 15}, {18, 19, 19, 19, 20, 20, 19, 20, 20}}
 
+func (p *pet) stopJump() {
+	if p.jumpFrame == 0 {
+		return
+	}
+	p.jumpFrame = 0
+	u("SetTimer", p.hwnd, 1, 140, 0)
+	p.draw(0, false)
+}
+
 func (p *pet) play(i int) {
 	p.step = 0
 	p.wait = 0
 	p.nap = i == 3
 	p.seq = actions[i]
+	if i == 6 {
+		// Only allocate the extra drawings for a character that actually
+		// jumps. A pack without the full strip keeps its original sequence.
+		if p.jump == nil {
+			p.jump = play.LoadDailyJump(filepath.Join(packsRoot, names[p.idx]))
+		}
+		if len(p.jump) == play.DailyJumpFrames {
+			p.seq = nil
+			p.jumpFrame = 1
+			p.redraw()
+			u("SetTimer", p.hwnd, 1, 40, 0)
+			return
+		}
+	}
+	p.stopJump()
 	if i == 4 {
 		p.step = 18
 		p.dir = 1
@@ -657,6 +693,15 @@ func (p *pet) play(i int) {
 }
 func (p *pet) tick() {
 	if !p.shown {
+		return
+	}
+	if p.jumpFrame > 0 {
+		if p.jumpFrame == len(p.jump) {
+			p.stopJump()
+		} else {
+			p.jumpFrame++
+			p.redraw()
+		}
 		return
 	}
 	if p.step > 0 {
@@ -984,6 +1029,7 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 			u("ShowWindow", o.hwnd, 4)
 		} else {
 			u("ShowWindow", o.hwnd, 0)
+			o.stopJump()
 		}
 	case 11:
 		for _, q := range pets {
@@ -1076,8 +1122,11 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 						stopShow()
 						base = pt{anchor.x - p.w/2, anchor.y - p.h/2}
 					}
-					if !moved && !options.SnapOff {
-						u("SetTimer", p.hwnd, 1, 45, 0)
+					if !moved {
+						p.stopJump()
+						if !options.SnapOff {
+							u("SetTimer", p.hwnd, 1, 45, 0)
+						}
 					}
 					moved = true
 					p.step = 0
@@ -1152,7 +1201,11 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			stopShow()
 			u("SystemParametersInfoW", 48, 0, ptr(&area), 0)
 			p.moveHome()
-			p.draw(0, false)
+			if p.jumpFrame > 0 {
+				p.redraw()
+			} else {
+				p.draw(0, false)
+			}
 			return 0
 		}
 	}
