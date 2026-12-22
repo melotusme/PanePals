@@ -42,6 +42,8 @@ const (
 type Stage struct {
 	airTime     float64
 	costumes    []wardrobe
+	formArt     []formArt
+	sandBodies  []sandBody
 	Cast        Cast
 	Kind, width int
 	back, front *image.RGBA
@@ -114,7 +116,10 @@ func shade(c *gg.Context, x, y, w float64) {
 }
 func New(kind int, cast Cast) *Stage {
 	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
-	if Sport(kind) || kind == Slide {
+	if kind == Taiji || kind == Baji || kind == Fly {
+		s.formArt = buildFormArt(cast)
+	}
+	if Sport(kind) || kind == Slide || kind == Swing || kind == Bounce || kind == Hang || kind == SwingStand || isPeek(kind) {
 		for _, f := range cast {
 			s.costumes = append(s.costumes, wardrobeFor(f))
 		}
@@ -173,6 +178,7 @@ func New(kind int, cast Cast) *Stage {
 		grass(f, 110, 527)
 		grass(f, 733, 527)
 	case Dig, Castle, Treasure:
+		s.sandBodies = buildSandBodies(cast)
 		sandbox(c, f)
 	case Kite:
 		meadow(c)
@@ -242,12 +248,6 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.hide(im, c, t)
 	case PeekLeft, PeekRight, InsideLeft, InsideRight:
 		s.peek(im, t)
-		// A small leaf remains clickable even when the cast is hidden.
-		if s.Kind == PeekLeft || s.Kind == InsideRight {
-			leaf(c, W, 300, -1.2, 49, foam)
-		} else {
-			leaf(c, 0, 300, 1.2, 49, foam)
-		}
 	case NapTop, Hammock:
 		s.sleep(im, c, t)
 	case Hang, SwingStand:

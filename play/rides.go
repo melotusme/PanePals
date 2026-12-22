@@ -13,46 +13,33 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	turn := math.Mod(t, 2.4) - 1.2
 	const amp = .418
 	a := amp * math.Cos(q)
-	x, y := 466+392*math.Sin(a), 68+392*math.Cos(a)
+	const pivot = 422.
+	x, y := pivot+392*math.Sin(a), 62+392*math.Cos(a)
 	if len(s.Cast) > 1 {
 		// Absorb the return over both planted feet. The pusher follows
 		// the handhold by leaning at the ankle, never by sliding the feet.
-		f := s.Cast[1]
-		n := 13
-		size := 261.
-		hand := point{254, 194}
-		if f[Climb] != nil {
-			size = 277
-			n = Climb + 9
-			if math.Abs(turn) > .44 {
-				n = Climb + 10
-			}
-			hand = edge(f[n], 238, 110, 344, 191, true, point{303, 147})
-			hand.x -= 22
+		gripY := y - 27
+		// The padded backrest is bolted to the short seat. The palms
+		// meet its outer edge only during the reversal.
+		bar(c, teal, 7, x-59, y, x-69, gripY)
+		bar(c, coral, 9, x-87, gripY, x-60, gripY)
+		shade(c, 124, 526, 62)
+		if k := s.costumes[1]; k.shirt != nil {
+			at, p := swingPush(turn, point{x - 73, gripY})
+			p.drawRide(im, k, at, pushScale, 1, Swing)
+		} else {
+			p := pushPose(s.Cast[1][13], point{254, 194}, 261, turn, x-73)
+			p.paint(im, s.Cast[1][13])
 		}
-		push := beat(turn, -.12, .17, .41)
-		p := pushPose(f[n], hand, size, turn, x-119)
-		contact := beat(turn, -.32, .01, .32)
-		gripY := mix(y-31, p.mark(hand.x, hand.y).y, contact)
-		bar(c, teal, 8, x-119, y, x-119, gripY)
-		bar(c, coral, 8, x-135, gripY, x-103, gripY)
-		shade(c, p.foot.x, 526, 62)
-		p.paint(im, s.Cast[1][n])
-		star(c, x-144, y-33, 15*push, gold)
 	}
 	f := s.Cast[0]
 	if f[Scoop] == nil {
-		for _, off := range []float64{-110, 110} {
-			bar(c, gold, 7, 466+off, 62, x+off, y)
-			bolt(c, 466+off, 61)
-		}
-	} else {
-		for _, off := range []float64{-66, 66} {
-			bolt(c, 466+off, 61)
+		for _, off := range []float64{-58, 58} {
+			bar(c, gold, 6, pivot+off, 62, x+off, y)
+			bolt(c, pivot+off, 61)
 		}
 	}
-	bar(c, teal, 25, x-121, y+4, x+121, y+4)
-	line(c, foam, 6, x-118, y-3, x+118, y-3)
+	seatBoard(c, x, y, 63)
 	n := 0
 	if math.Cos(q) > .54 {
 		n = 2
@@ -61,13 +48,44 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	}
 	p := pose{foot: point{x, y - 5}, height: 273, dir: 1, tilt: -.29*a + .045*math.Sin(q), nod: .08 * math.Sin(q-.6)}
 	if f[Scoop] != nil {
-		swingSeat(im, c, f, x, y, 466, 62, 313, 1, a, math.Sin(q))
+		swingSeat(im, c, f, x, y, pivot, 62, 313, 1, a, math.Sin(q))
 	} else {
 		p.paint(im, f[n])
 	}
-	for _, off := range []float64{-110, 110} {
-		bolt(c, x+off, y+3)
+}
+
+func seatBoard(c *gg.Context, x, y, half float64) {
+	bar(c, teal, 17, x-half, y+4, x+half, y+4)
+	line(c, foam, 5, x-half, y-1, x+half, y-1)
+	for _, sign := range []float64{-1, 1} {
+		dot(c, ink, x+sign*half, y+4, 6)
+		dot(c, lemon, x+sign*half, y+4, 3.5)
 	}
+}
+
+const pushScale = .66
+
+func swingPush(turn float64, handle point) (point, stancePose) {
+	prepare := ease((turn+.64)/.39) * ease((.65-turn)/.37)
+	yield := beat(turn, -.31, -.02, .19)
+	drive := beat(turn, -.04, .175, .56)
+	contact := ease((turn+.29)/.14) * ease((.27-turn)/.1)
+	p := stancePose{hip: point{3*prepare - 4*yield + 11*drive, -125 + 11*yield + 5*drive},
+		lean: .04 + .13*prepare + .11*drive, gaze: -.08 - .04*drive, open: prepare,
+		back: point{-34, -19}, front: point{37, -19}}
+	origin := point{127, 525}
+	at := origin.add(point{p.hip.x * pushScale, p.hip.y * pushScale})
+	near, far := p.shoulders()
+	p.hand = point{22 + 41*prepare, -127 - 57*prepare}
+	p.free = point{53 + 36*prepare, -137 - 54*prepare}
+	target := point{(handle.x - origin.x) / pushScale, (handle.y - origin.y) / pushScale}
+	p.hand = p.hand.to(target.add(point{-23, 5}), contact)
+	p.free = p.free.to(target.add(point{3, -1}), contact)
+	p.hand = near.add(p.hand.sub(near).limit(99))
+	p.free = far.add(p.free.sub(far).limit(99))
+	p.nearElbow = bendArm(near, p.hand)
+	p.farElbow = bendArm(far, p.free)
+	return at, p
 }
 
 func pushPose(src image.Image, hand point, size, turn, target float64) pose {
@@ -134,7 +152,20 @@ func (s *Stage) bounce(im *image.RGBA, c *gg.Context, t float64) {
 		}
 		contact(c, point{432 + offset, 438 + 18*sag}, 80-35*rise, 11, 0, .40-.31*rise)
 	}
-	duet(im, s.Cast, point{432 + sign*22*rise, y}, 242, sag, sway, open)
+	pair := len(s.Cast) == 2
+	full := true
+	for _, k := range s.costumes {
+		full = full && k.shirt != nil
+	}
+	if full {
+		for i, k := range s.costumes {
+			d := 1. - 2*float64(i)
+			at, p := jumpPose(pair, d, peak, sag, air)
+			p.drawRide(im, k, at, jumpScale, d, Bounce)
+		}
+	} else {
+		duet(im, s.Cast, point{432 + sign*22*rise, y}, 242, sag, sway, open)
+	}
 	for i := 0; i < 3; i++ {
 		x := 179 + float64(i)*22
 		r := beat(air, .17+.05*float64(i), .49, .84)
@@ -143,31 +174,54 @@ func (s *Stage) bounce(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 
-// The ropes bend at each palm instead of sliding through the rider.
-// Extend the legs on the outward arc and tuck them on the return.
+// Both ropes run from a fixed hook through the original fist to the
+// board. Rotate the seated drawing as one unit about its bearing surface.
+// A small phase lag in the torso avoids a pop at each reversal.
 func swingSeat(im *image.RGBA, c *gg.Context, f Frames, x, y, topX, topY, size, d, a, phase float64) {
-	n := Scoop + 4
-	if a*d-.17*phase*d > .11 {
-		n++
-	}
-	// In screen space positive angles turn the head toward the right.
-	// As the plank moves right the suspension lies to its left, so the
-	// rider leans back toward the pivot and keeps the fists on the ropes.
-	p := pinned(x, y-6, size, d, -.91*a*d-.025*phase*d, 177, 266)
-	p.nod = .048 * a * d
+	const n = Scoop + 4
+	p := pinned(x, y-5, size, d, -a*d-.035*phase*d, 192, 266)
+	p.nod = .03 * a * d
 	for _, sign := range []float64{-1, 1} {
 		hand := p.mark(192+60*sign, 149)
-		hook := topX + d*66*sign
-		attach := x + sign*d*size*.19
+		offset := 60 * size / 416 * sign * d
+		hook := topX + offset
 		bar(c, gold, 5, hook, topY, hand.x, hand.y)
 		if sign > 0 {
-			bar(c, gold, 5, hand.x, hand.y, attach, y-3)
+			bar(c, gold, 5, hand.x, hand.y, x+offset, y-3)
 		}
 		bolt(c, hook, topY)
 	}
 	p.paint(im, f[n])
-	// Near rope passes in front of the sleeve, under the closed fist.
 	near := p.mark(132, 149)
-	bar(c, gold, 5, near.x, near.y, x-d*size*.19, y-3)
+	bar(c, gold, 5, near.x, near.y, x-d*60*size/416, y-3)
 	p.fingers(im, f[n], near, size*.048)
+}
+
+const jumpScale = .69
+
+// Air time controls the centre of mass. Tucking the knees lifts only
+// the shoes, so the upper body never teleports when changing postures.
+func jumpPose(pair bool, d, peak, sag, air float64) (point, stancePose) {
+	rise := 4 * air * (1 - air)
+	tuck := beat(air, .05, .48, .91)
+	spread := beat(air, .01, .41, .96)
+	separation := 0.
+	if pair {
+		separation = 108
+	}
+	at := point{432 - d*separation*jumpScale, 438 + 18*sag - peak*rise}
+	stand := 126. - 21*sag
+	at.y -= stand * jumpScale
+	p := stancePose{lean: .13*sag - .045*rise, gaze: .12*sag - .08*spread}
+	p.back = point{-32 - 12*tuck, stand - 19 - 17*tuck}
+	p.backAngle = .39 * tuck
+	p.front = point{28, stand - 19}
+	p.swingLeg(tuck, 68, -15, .23)
+	p.arms(-29-59*spread, 6-83*spread, 24+37*spread, 51+45*spread)
+	if pair {
+		_, shoulder := p.shoulders()
+		p.free = point{separation - 4, -52 + 7*sag - 43*spread}
+		p.farElbow = bendArm(shoulder, p.free)
+	}
+	return at, p
 }

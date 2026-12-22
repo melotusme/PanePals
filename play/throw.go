@@ -18,7 +18,7 @@ const (
 func thrower(i int, t float64, solo bool) stancePose {
 	j := int(t / tossPeriod)
 	u := t - float64(j)*tossPeriod
-	a := stancePose{hip: point{0, -122}, front: point{32, -19}, back: point{-26, -19}}
+	a := stancePose{hip: point{0, -128}, front: point{32, -19}, back: point{-26, -19}}
 	upper, flex, guide, guideFlex := 25., 84., 23., 104.
 	if solo || j%2 == i {
 		// Step out during the backswing and stay loaded from .41 to .57.
@@ -26,8 +26,8 @@ func thrower(i int, t float64, solo bool) stancePose {
 		a.front = point{32 + 13*step, -19 - 11*math.Sin(pi*step)}
 		coil := ease((u-.02)/.39) - ease((u-.57)/.25)
 		shift := beat(u, .57, .91, 1.37)
-		a.hip = a.hip.add(point{-24*coil + 22*shift, 10*coil - 2*shift})
-		a.lean = -.035*coil + .15*shift
+		a.hip = a.hip.add(point{-24*coil + 22*shift, 16*coil + 4*shift})
+		a.lean = -.11*coil + .19*shift
 		// The heel peels away around a fixed toe as the weight transfers.
 		a.backAngle = .46 * beat(u, .64, .94, 1.27)
 		toe := point{30, 17}
@@ -46,7 +46,8 @@ func thrower(i int, t float64, solo bool) stancePose {
 		// The other player follows the wind-up, opening both arms
 		// before bringing the palms together to catch.
 		watch := beat(u, 0, .73, 1.48)
-		a.lean += .08 * watch
+		a.lean += .09 * watch
+		a.hip.y += 4 * watch
 		upper -= 15 * watch
 		flex -= 6 * watch
 		guide += 13 * watch
@@ -58,7 +59,7 @@ func thrower(i int, t float64, solo bool) stancePose {
 		// through the elbows and knees, then bring the bag to the chest.
 		reach := beat(u, 1.31, catchTime, 2.06)
 		give := beat(u, catchTime, 2.01, tossPeriod)
-		a.hip = a.hip.add(point{10*reach - 17*give, 9 * give})
+		a.hip = a.hip.add(point{10*reach - 17*give, 13 * give})
 		a.lean += .1*reach - .05*give
 		upper += 42*reach - 10*give
 		flex += -52*reach + 11*give
@@ -122,15 +123,32 @@ func drawBag(c *gg.Context, b point, angle, u float64) {
 	impact := beat(u, catchTime-release, catchTime-release+.045, catchTime-release+.16)
 	c.Rotate(angle - .18)
 	c.Scale(1+.14*impact, 1-.2*impact)
-	c.SetHexColor(coral)
-	c.DrawRoundedRectangle(-25, -21, 50, 42, 12)
+	// Four rounded, pinched corners and a folded gusset.
+	c.MoveTo(-25, -18)
+	c.CubicTo(-23, -26, -8, -18, 19, -22)
+	c.CubicTo(29, -24, 20, 1, 25, 18)
+	c.CubicTo(22, 25, 3, 18, -20, 22)
+	c.CubicTo(-29, 22, -21, 4, -25, -18)
+	c.ClosePath()
+	c.SetHexColor("#CE4E36")
 	c.FillPreserve()
-	c.SetLineWidth(5)
+	c.SetLineWidth(3.5)
 	c.SetHexColor(ink)
 	c.Stroke()
-	c.SetDash(4, 5)
-	line(c, lemon, 2.5, -17, -14, 17, -14)
-	line(c, lemon, 2.5, -17, 14, 17, 14)
+	c.MoveTo(-22, -18)
+	c.CubicTo(-8, -14, 9, -20, 21, -19)
+	c.CubicTo(18, -2, 26, 11, 8, 15)
+	c.CubicTo(-24, 20, -18, 8, -22, -18)
+	c.SetHexColor("#FF805A")
+	c.Fill()
+	c.SetDash(3, 4)
+	for _, d := range []float64{-1, 1} {
+		c.MoveTo(-20, d*16)
+		c.QuadraticTo(0, d*12, 20, d*16)
+		c.SetHexColor(lemon)
+		c.SetLineWidth(2)
+		c.Stroke()
+	}
 	star(c, 0, 0, 11, milk)
 	c.Pop()
 }

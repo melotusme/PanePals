@@ -14,6 +14,13 @@ func main() {
 	if len(a) < 3 || len(a) > 4 {
 		os.Exit(2)
 	}
+	if a[0] == "poses" && a[1] == "jump" && len(a) == 3 {
+		f, err := play.LoadScene(a[2], play.Fly)
+		if err != nil || play.WriteJump(os.Stdout, f) != nil {
+			os.Exit(3)
+		}
+		return
+	}
 	n := -1
 	if a[0] != "pair" && a[0] != "orca" {
 		var err error
@@ -41,7 +48,13 @@ func main() {
 	stage := play.New(n, cast)
 	pin := a[0] != "play"
 	width := uint32(play.W)
-	for i := 0; ; i++ {
+	start := 0
+	if a[0] == "pin" {
+		if frame, err := strconv.ParseUint(os.Getenv("PANEPALS_REVIEW_START"), 10, 31); err == nil {
+			start = int(frame)
+		}
+	}
+	for i := start; ; i++ {
 		// Only window sports need a variable-width surface. Read the current
 		// width from the parent before each frame, including live resizes.
 		if play.Sport(n) && os.Getenv("PANEPALS_COURT") == "1" {

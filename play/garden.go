@@ -112,6 +112,20 @@ func (s *Stage) peek(im *image.RGBA, t float64) {
 	}
 	for i, f := range s.Cast {
 		u := math.Mod(t+float64(i)*3.57, 8)
+		if i < len(s.costumes) && s.costumes[i].shirt != nil {
+			s.peekOverSill(im, i, u, outward)
+			continue
+		}
+		if i < len(s.costumes) {
+			// Keep an exposed hit target even for a single-layer mascot.
+			c := gg.NewContextForRGBA(im)
+			y := 300.
+			if len(s.Cast) > 1 {
+				y = 204 + float64(i)*279
+			}
+			leaf(c, edgeX, y, outward*1.2, 49, foam)
+			butterfly(c, u, edgeX+outward*(65+30*math.Sin(pi*u/2)), y-38-54*math.Sin(pi*u/4))
+		}
 		reach := beat(u, .24, 1.03, 1.8)*.61 + beat(u, 2.06, 3.23, 4.64) + beat(u, 5.04, 6.32, 7.91)*.87
 		height, base := 460., 513.
 		if len(s.Cast) == 2 {
@@ -228,9 +242,9 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 	}
 	a := amplitude * math.Sin(2*pi*t/2.7)
 	x, y := 432+425*math.Sin(a), 6+425*math.Cos(a)
-	width := 127.
+	width := 61.
 	if len(s.Cast) > 1 {
-		width = 205
+		width = 169
 	}
 	// Each suspension point is shared by the anchor and its rope.
 	for i, f := range s.Cast {
@@ -239,7 +253,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 			offset = 216*float64(i) - 108
 		}
 		for _, d := range []float64{-1, 1} {
-			u := offset + 66*d
+			u := offset + (60*286./416)*d
 			bar(c, coral, 11, 412+u, 6, 452+u, 6)
 			if f[Scoop] == nil {
 				bar(c, lemon, 7, 432+u, 6, x+u, y)
@@ -247,8 +261,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 			}
 		}
 	}
-	bar(c, teal, 27, x-width-12, y+5, x+width+12, y+5)
-	line(c, foam, 5, x-width-11, y-3, x+width+11, y-3)
+	seatBoard(c, x, y, width)
 	for i, f := range s.Cast {
 		d := 1. - 2*float64(i)
 		off := 0.

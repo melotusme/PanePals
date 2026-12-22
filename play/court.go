@@ -37,7 +37,12 @@ func (s *Stage) origin(i int) (x, d float64) {
 }
 func (s *Stage) player(c *gg.Context, i int, a stancePose) {
 	x, d := s.origin(i)
-	shade(c, x, ground+2, 92)
+	for _, foot := range []point{a.front, a.back} {
+		weight := ease((foot.y + 78) / 59)
+		c.SetRGBA(.2, .13, .09, .046+.13*weight)
+		c.DrawEllipse(x+d*(foot.x+6), ground+1, 31+13*weight, 6+3*weight)
+		c.Fill()
+	}
 	c.Push()
 	c.Translate(x, ground)
 	c.Scale(d, 1)
@@ -60,9 +65,13 @@ func badminton(u float64) stancePose {
 	a.back.x += 12*rise + 16*follow
 	a.back.y -= 6 * wind
 	a.front = point{42, -19 - 15*rise}
-	a.arms(-14+31*wind-38*hit-22*follow, 58+29*wind-83*hit-53*follow,
-		36+58*wind+57*hit+6*follow, 88+54*wind+23*hit-28*follow)
-	a.bat = -1.08 - .69*wind + .30*hit + 1.30*follow
+	a.arms(-8+38*wind-50*hit-29*follow, 78+31*wind-113*hit-67*follow,
+		24+59*wind+76*hit+11*follow, 97+53*wind+22*hit-26*follow)
+	// Lead with the elbow. Cock the racket above the wrist first,
+	// then snap through contact and let it decelerate across the body.
+	a.bat = -1.18 - .73*wind + .37*hit + 1.51*follow
+	a.bat += 4.3 * u * (1 - ease(math.Abs(u)/.18))
+	a.open = .24 + .66*hit
 	return a
 }
 
@@ -79,14 +88,19 @@ func featherKick(u float64) stancePose {
 		lean: .11*load - .065*lift + .07*recover, gaze: .12 + .19*balance - .17*recover}
 	a.back = point{-32, -19}
 	a.front = point{30, -19}
-	a.swingLeg(lift, 114, -9+40*tap, 10-28*tap)
-	a.arms(-18-39*balance+9*load, 40-74*balance+14*load, 22-27*balance, 82+34*balance)
+	a.swingLeg(lift, 118, -12+47*tap, 10-35*tap)
+	// Open the arms as the body settles over the planted foot.
+	a.arms(-13-55*balance+13*load, 15-61*balance+30*load, 16+8*balance, 48+77*balance)
+	a.open = .21 + .72*balance
 	return a
 }
 
 // The thigh starts forward while the heel is still drawn back. Let the
 // shin catch up through the strike, with the toe pointed into the pass.
 func footballKick(u float64) stancePose {
+	// Meet the pass near the end of knee extension. Contacting it
+	// earlier lets the toe overtake a low pass during follow-through.
+	u += .065 * beat(u, -.47, 0, .18)
 	wind := beat(u, -.54, -.235, 0)
 	swing := beat(u, -.235, .12, .54)
 	whip := beat(u, -.176, .113, .52)
@@ -96,7 +110,8 @@ func footballKick(u float64) stancePose {
 	a.back = point{-24, -19}
 	a.front = point{36, -19}
 	a.swingLeg(lift, -10+100*swing+45*beat(u, -.54, -.435, -.30)+28*beat(u, .23, .42, .54), -73+132*whip, (50-93*whip)*lift)
-	a.arms(-44+61*wind-10*swing, 3+84*wind-32*swing, 32-56*wind+13*swing, 84-62*wind+14*swing)
+	a.arms(-21+61*wind-46*swing, 41+71*wind-83*swing, 15-54*wind+38*swing, 63-76*wind+35*swing)
+	a.open = .19 + .55*wind + .48*swing
 	return a
 }
 func (s *Stage) shot(i int, t float64) (stancePose, point) {
@@ -115,20 +130,24 @@ func (s *Stage) shot(i int, t float64) (stancePose, point) {
 		contact = a.racketHead()
 	case Jianzi:
 		a = featherKick(u)
-		contact = a.front.add(point{20, -18}.turn(a.frontAngle))
+		contact = a.front.add(point{23, -19}.turn(a.frontAngle))
 	case Football:
 		a = footballKick(u)
 		contact = a.front.add(point{68, -4})
 	}
 	// Shift the weight while tracking the other player’s return.
 	rest := ease((math.Abs(u) - .4) / .24)
-	breath := rest * 1.6 * math.Cos(2*pi*t/span)
+	breath := rest * (-4 + .95*math.Cos(2*pi*t/span))
 	a.hip.y += breath
 	a.nearElbow.y += breath
 	a.farElbow.y += breath
 	a.hand.y += breath
 	a.free.y += breath
-	a.gaze -= rest * .14 * math.Sin(pi*math.Abs(u)/span)
+	if s.Kind == Football {
+		a.gaze -= rest * .09 * math.Sin(pi*math.Abs(u)/span)
+	} else {
+		a.gaze -= rest * (.11 + .18*math.Sin(pi*math.Abs(u)/span))
+	}
 	return a, a.world(contact, x, d)
 }
 func racket(c *gg.Context, hand, tip point) {
@@ -136,16 +155,20 @@ func racket(c *gg.Context, hand, tip point) {
 	defer c.Pop()
 	c.Translate(hand.x, hand.y)
 	c.Rotate(math.Atan2(tip.y-hand.y, tip.x-hand.x))
-	bar(c, foam, 7, 0, 0, 82, 0)
+	line(c, "#284D5D", 7, 0, 0, 80, 0)
+	line(c, "#98D6D0", 2.3, 18, -1, 82, -1)
+	for _, side := range []float64{-1, 1} {
+		line(c, "#366471", 4, 62, 0, 78, side*12)
+	}
 	bar(c, coral, 10, -6, 0, 27, 0)
-	oval(c, ink, 110, 0, 46, 35)
-	oval(c, teal, 110, 0, 42, 31)
+	oval(c, "#294455", 110, 0, 45, 34)
+	oval(c, "#49BFB4", 110, 0, 42, 31)
 	oval(c, "#E9FAF9", 110, 0, 37, 26)
-	for j := -3; j <= 3; j++ {
-		v := float64(j) * .25
+	for j := -4; j <= 4; j++ {
+		v := float64(j) * .2
 		w := math.Sqrt(1 - v*v)
-		line(c, "#7DBCC2", 1.6, 110+37*v, -26*w, 110+37*v, 26*w)
-		line(c, "#7DBCC2", 1.6, 110-37*w, 26*v, 110+37*w, 26*v)
+		line(c, "#85B8BE", 1.25, 110+37*v, -26*w, 110+37*v, 26*w)
+		line(c, "#85B8BE", 1.25, 110-37*w, 26*v, 110+37*w, 26*v)
 	}
 }
 func shuttle(c *gg.Context, k int, p point, a float64) {
@@ -154,11 +177,14 @@ func shuttle(c *gg.Context, k int, p point, a float64) {
 	c.Translate(p.x, p.y)
 	c.Rotate(a)
 	if k == Football {
-		dot(c, ink, 0, 0, 33)
-		dot(c, milk, 0, 0, 29)
+		dot(c, "#31475D", 0, 0, 33)
+		dot(c, "#B7CCD4", 0, 0, 30.5)
+		dot(c, "#FFFBEF", -2.5, -3, 27.5)
 		for j := 0; j < 5; j++ {
 			c.Rotate(2 * pi / 5)
-			line(c, ink, 2, 0, -6, 0, -27)
+			line(c, "#39546A", 1.75, 0, -6, 0, -27)
+			line(c, "#39546A", 1.6, 0, -25, 15, -22)
+			line(c, "#39546A", 1.6, 0, -25, -15, -22)
 			c.DrawRegularPolygon(5, 0, -24, 7, 0)
 			c.SetHexColor("#233F58")
 			c.Fill()
@@ -168,25 +194,54 @@ func shuttle(c *gg.Context, k int, p point, a float64) {
 		return
 	}
 	if k == Jianzi {
-		for j := -1; j <= 1; j++ {
+		for j, col := range []string{"#299E92", "#FFB839", "#CA4347", "#F36E50"} {
 			c.Push()
-			c.Rotate(float64(j) * .36)
-			oval(c, []string{teal, gold, coral}[j+1], 0, -32, 10, 30)
-			line(c, milk, 2, 0, -3, 0, -51)
+			c.Rotate((float64(j) - 1.5) * .22)
+			l := []float64{56, 67, 54, 47}[j]
+			c.MoveTo(0, -7)
+			c.CubicTo(-14, -26, -10, -l+8, 1, -l)
+			c.CubicTo(7, -l+6, 13, -24, 0, -7)
+			c.SetHexColor(col)
+			c.Fill()
+			line(c, milk, 1.3, 0, -6, 1, -l+4)
+			for j := 0; j < 4; j++ {
+				y := -l*.35 - float64(j)*5
+				line(c, milk, 1, -5, y-5, 0, y)
+				line(c, milk, 1, 0, y, 6, y-7)
+			}
 			c.Pop()
 		}
-		bar(c, lemon, 8, -12, -5, 12, -5)
-		bar(c, coral, 7, -12, 2, 12, 2)
+		line(c, "#823E30", 12, 0, -14, 0, -1)
+		for i, col := range []string{ink, gold, coral} {
+			y := -float64(i) * 4
+			oval(c, ink, 0, y, 15, 4.6)
+			oval(c, col, 0, y-1, 13.5, 3.4)
+		}
 		return
 	}
-	shape(c, milk, 3, -8, 0, -24, -43, 24, -43, 8, 0)
-	for j := -2; j <= 2; j++ {
-		v := float64(j)
-		line(c, "#7BAABC", 2, 3*v, 0, 10*v, -42)
+	for j := -3; j <= 3; j++ {
+		c.Push()
+		c.Rotate(float64(j) * .153)
+		oval(c, "#75A6B7", 0, -36, 5, 16)
+		oval(c, "#FFFEF2", 0, -36, 4.25, 15)
+		line(c, "#9FBDC1", 1.65, 0, 0, 0, -45)
+		c.Pop()
 	}
-	line(c, teal, 5, -15, -21, 15, -21)
-	dot(c, ink, 0, 0, 12)
-	dot(c, gold, 0, 0, 9)
+	line(c, teal, 4, -13, -23, 13, -23)
+	dot(c, ink, 0, 0, 11)
+	dot(c, milk, 0, 0, 9)
+	line(c, coral, 5, -9, -6, 9, -6)
+}
+
+// Air drag and turf friction slow the horizontal pass after contact.
+func passFraction(k int, u float64) float64 {
+	switch k {
+	case Badminton:
+		return u * (1.55 - .55*u)
+	case Football:
+		return u * (1.64 - .64*u)
+	}
+	return u
 }
 func (s *Stage) court(t float64) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, max(W, s.width), H))
@@ -209,10 +264,7 @@ func (s *Stage) court(t float64) *image.RGBA {
 		s.player(c, i, pose)
 	}
 	dx := b.x - a.x
-	r := u
-	if s.Kind == Badminton {
-		r = u * (1.55 - .55*u)
-	}
+	r := passFraction(s.Kind, u)
 	p := a.to(b, r)
 	if len(s.Cast) == 1 {
 		p.x += 152 * math.Sin(pi*u)

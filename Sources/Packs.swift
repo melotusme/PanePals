@@ -7,6 +7,7 @@ struct Pack {
   let id, name: String
   let dir: URL?
   let frames: [NSImage]
+  let jump = JumpPoses()
   var companion: Bool {
     guard let dir else { return false }
     return Self.file(dir, "spritesheet.webp", limit: 16 << 20) != nil

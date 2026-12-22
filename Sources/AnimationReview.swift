@@ -20,6 +20,8 @@ final class AnimationReview: NSWindow {
   private let actor = NSSegmentedControl()
   private let elapsed = NSTextField(labelWithString: "")
   private let note = NSButton()
+  private let jumpToNote = NSButton()
+  private var seekTarget: Int?
   private var frameNumber = -1 {
     didSet { elapsed.stringValue = Self.stamp(frameNumber) }
   }
@@ -75,7 +77,11 @@ final class AnimationReview: NSWindow {
     note.bezelStyle = .rounded
     note.target = self
     note.action = #selector(editNote)
-    let head = NSStackView(views: [caption, elapsed, note, actor])
+    jumpToNote.bezelStyle = .rounded
+    jumpToNote.title = "回到标注"
+    jumpToNote.target = self
+    jumpToNote.action = #selector(revisit)
+    let head = NSStackView(views: [caption, elapsed, jumpToNote, note, actor])
     head.distribution = .fill
     elapsed.alignment = .right
     elapsed.widthAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
@@ -135,6 +141,7 @@ final class AnimationReview: NSWindow {
     renderer = nil
     source = nil
     advancePending = false
+    seekTarget = nil
     dailyFrame = 0
     frameNumber = -1
     frames.removeAll()
@@ -147,9 +154,23 @@ final class AnimationReview: NSWindow {
     actor.selectedSegment > 0 ? [team[actor.selectedSegment - 1]] : team
   }
 
-  @objc private func replay() {
+  @objc private func replay() { playFrom(nil) }
+
+  @objc private func revisit() {
+    guard let frame = prefs.dictionary(forKey: noteKey)?["frame"] as? Int,
+      frame >= 0, frame <= Int32.max else { return }
+    playFrom(frame)
+  }
+
+  private func playFrom(_ markedFrame: Int?) {
     stop()
-    paused = false
+    // Decode just the trailing half-second so the left arrow also works
+    // immediately on landing, even when the note is many loops in.
+    let start = max(0, (markedFrame ?? 0) - 15)
+    frameNumber = start - 1
+    dailyFrame = start
+    seekTarget = markedFrame
+    paused = markedFrame != nil
     let daily = index - Self.scenes.count
     let name = daily >= 0 ? "日常 · " + Pet.actions[daily] : Self.scenes[index].label
     caption.stringValue = "\(index+1) / \(Self.count)    \(name)"
@@ -160,6 +181,11 @@ final class AnimationReview: NSWindow {
       process.executableURL = Playground.helper
       process.arguments =
         ["pin", String(Self.scenes[index].kind)] + cast.compactMap { $0.dir?.path }
+      if start > 0 {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PANEPALS_REVIEW_START"] = String(start)
+        process.environment = environment
+      }
       process.standardOutput = pipe
       do { try process.run() } catch {
         caption.stringValue = "无法启动预览，请检查安装包"
@@ -225,6 +251,11 @@ final class AnimationReview: NSWindow {
     }
     cursor += 1
     frameNumber += 1
+    if let target = seekTarget, frameNumber < target {
+      advance()
+      return
+    }
+    seekTarget = nil
     canvas.image = frames[cursor]
   }
 
@@ -246,7 +277,9 @@ final class AnimationReview: NSWindow {
         if t <= motion.duration { facing = direction }
       }
     } else {
-      let poses = Pet.poses(action) + [(action == 3 ? 7 : 0, action == 3 ? 2 : 0.75)]
+      // A standalone wake-up has no preceding sleep state in the preview.
+      let leadIn: [(Int, Double)] = action == 5 ? [(7, 0.72), (6, 0.52)] : []
+      let poses = leadIn + Pet.poses(action) + [(action == 3 ? 7 : 0, action == 3 ? 2 : 0.75)]
       var t = time.truncatingRemainder(dividingBy: poses.reduce(0.0) { $0 + $1.1 })
       for (slot, duration) in poses {
         if t < duration {
@@ -256,7 +289,7 @@ final class AnimationReview: NSWindow {
         t -= duration
       }
     }
-    let pictures = cast.map { pose.image($0.frames, facing: facing) }
+    let pictures = cast.map { pose.image($0.frames, facing: facing, jump: $0.jump) }
     let size: CGFloat = action == 4 ? 200 : 372
     return NSImage(size: NSSize(width: 864, height: 576), flipped: false) { _ in
       for (i, image) in pictures.enumerated() {
@@ -278,6 +311,7 @@ final class AnimationReview: NSWindow {
     replay()
   }
   @objc private func toggle() {
+    guard seekTarget == nil else { return }
     paused.toggle()
     if paused && cursor >= 0 { advancePending = false }
   }
@@ -291,9 +325,12 @@ final class AnimationReview: NSWindow {
     return "review.\(kind)." + cast.map(\.id).joined(separator: ".")
   }
   private func refreshNote() {
-    note.title = prefs.object(forKey: noteKey) == nil ? "备注…" : "编辑备注…"
+    let saved = prefs.dictionary(forKey: noteKey)
+    note.title = saved == nil ? "备注…" : "编辑备注…"
+    jumpToNote.isHidden = saved?["frame"] as? Int == nil
   }
   @objc private func editNote() {
+    guard seekTarget == nil else { return }
     let wasPaused = paused
     paused = true
     advancePending = cursor < 0
@@ -338,6 +375,7 @@ final class AnimationReview: NSWindow {
     case (.command, 13), ([], 53): close()
     case ([], 49): if !event.isARepeat { toggle() }
     case ([], 123):
+      guard seekTarget == nil else { return true }
       paused = true
       advancePending = cursor < 0
       if cursor > 0 {
@@ -346,6 +384,7 @@ final class AnimationReview: NSWindow {
         canvas.image = frames[cursor]
       }
     case ([], 124):
+      guard seekTarget == nil else { return true }
       paused = true
       advance()
     default: return false

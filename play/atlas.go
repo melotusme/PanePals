@@ -37,7 +37,7 @@ func usesSheet(kind, base int) bool {
 		return base == PushOff
 	case Slide, Bag, Badminton, Jianzi, Football:
 		return base == Climb
-	case Fly, Swing, Bounce:
+	case Fly, Swing, Bounce, Hang, SwingStand, PeekLeft, PeekRight, InsideLeft, InsideRight:
 		return base == Climb || base == Scoop
 	default:
 		return base == Scoop

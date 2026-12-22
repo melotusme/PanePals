@@ -58,6 +58,7 @@ final class Pet: NSImageView {
   init(_ i: Int) {
     index = i
     frames = packs[i].frames
+    packs[i].jump.prepare(packs[i].dir)
     super.init(frame: .zero)
     imageScaling = .scaleProportionallyUpOrDown
     image = frames[0]
@@ -147,7 +148,7 @@ final class Pet: NSImageView {
         let x = min(work.maxX - frame.width, max(work.minX, frame.minX + CGFloat(direction) * delta))
         panel.setFrameOrigin(NSPoint(x: x, y: frame.minY))
       }
-      image = pose.image(frames, facing: motion == .walk ? direction : 1)
+      image = pose.image(frames, facing: motion == .walk ? direction : 1, jump: packs[index].jump)
       dailyTick += 1
       if elapsed >= motion.duration {
         dailyMotion = nil

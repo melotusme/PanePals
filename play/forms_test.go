@@ -6,6 +6,8 @@ import (
 	"image/draw"
 	"math"
 	"testing"
+
+	"github.com/fogleman/gg"
 )
 
 func TestFormAnchors(t *testing.T) {
@@ -46,6 +48,76 @@ func TestFormSupport(t *testing.T) {
 		s := stanceAt(t0, HorseStance, 0)
 		if s.back.x != -99 || math.Abs(s.back.y) > 1e-6 {
 			t.Fatal("rear foot moves on knee lift", t0, s)
+		}
+	}
+}
+
+// A distinctive patch in the neutral face must survive every pose. The old
+// sheets have a different colour everywhere, including over their faces.
+func TestMartialPortrait(t *testing.T) {
+	base := image.NewRGBA(image.Rect(0, 0, 384, 416))
+	draw.Draw(base, base.Rect, image.NewUniform(color.RGBA{B: 255, A: 255}), image.Point{}, draw.Src)
+	head := image.NewRGBA(base.Rect)
+	mark := image.Rect(134, 64, 196, 195)
+	draw.Draw(head, mark, image.NewUniform(color.RGBA{R: 255, A: 255}), image.Point{}, draw.Src)
+	for _, narrow := range []bool{false, true} {
+		arms := image.NewRGBA(base.Rect)
+		copy(arms.Pix, base.Pix)
+		arms.SetRGBA(191, 366, color.RGBA{})
+		if narrow {
+			arms.SetRGBA(125, 378, color.RGBA{})
+		}
+		frames := Frames{0: head, 1: head, 9: base, 16: arms, FormA + 4: base, HorseStance: base}
+		r := buildFormArt(Cast{frames})[0]
+		if r.head.art == nil {
+			t.Fatal("standard atlas rejected")
+		}
+		for _, hard := range []bool{false, true} {
+			score := softScore
+			if hard {
+				score = hardScore
+			}
+			for _, k := range score {
+				g := gg.NewContext(430, 420)
+				g.Translate(215, 400)
+				if narrow {
+					g.Scale(-1, 1)
+				}
+				r.paint(g, k.at, hard, narrow)
+				im := g.Image().(*image.RGBA)
+				sum := 0
+				for j := 0; j < len(im.Pix); j += 4 {
+					sum += int(im.Pix[j])
+				}
+				// This left-side facial marker must also remain on the left
+				// when painting in the mirrored player slot.
+				if k.at == 0 && im.RGBAAt(193, 97).R < 240 {
+					t.Fatal("portrait mirrored with body")
+				}
+				area := float64(sum) / 255
+				expected := float64(mark.Dx()*mark.Dy()) * .69 * .69
+				if math.Abs(area-expected) > .01*expected {
+					t.Fatalf("portrait clipped or deformed at %.2f, area %.1f, expected %.1f", k.at, area, expected)
+				}
+			}
+		}
+	}
+}
+
+func TestMartialArmLimits(t *testing.T) {
+	for _, score := range [][]formBeat{softScore, hardScore} {
+		for i := 1; i < len(score); i++ {
+			if score[i].at <= score[i-1].at {
+				t.Fatal("unordered poses")
+			}
+		}
+		for t0 := 0.; t0 < score[len(score)-1].at; t0 += 1. / 120 {
+			k := formAt(score, t0)
+			for _, a := range []formArm{k.left, k.right} {
+				if math.Abs(a.fore-a.upper) > 135 || math.Abs(a.hand-a.fore) > 50 {
+					t.Fatalf("excessive elbow or wrist flexion at %.3f: %+v", t0, a)
+				}
+			}
 		}
 	}
 }

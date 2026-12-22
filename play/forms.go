@@ -359,6 +359,24 @@ func (s *Stage) forms(im *image.RGBA, c *gg.Context, t float64) {
 		if !hard {
 			u = taiClock(u)
 		}
+		if i < len(s.formArt) && s.formArt[i].head.art != nil {
+			if !hard {
+				breeze(c, x, y, d, u, size, false)
+			}
+			contact(c, point{x, y}, size*.37, 18, 0, .34)
+			c.Push()
+			c.Translate(x, y)
+			scale := size / 446.
+			c.Scale(d*scale, scale)
+			s.formArt[i].paint(c, u, hard, d < 0)
+			c.Pop()
+			if hard {
+				accents(c, x, y, d, u, size)
+			} else {
+				breeze(c, x, y, d, u, size, true)
+			}
+			continue
+		}
 		base, moves := f.form(hard)
 		cell, lean := practice(u, hard, moves)
 		if !hard {

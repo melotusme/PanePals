@@ -44,23 +44,27 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 			lift := ease((u - .45) / 1.89)
 			top := cloudCrest(u, d, len(s.Cast) > 1)
 			cloud(c, top.x, top.y+89)
-			n, size := 16, 277.
-			if f[Climb] != nil {
-				n, size = Climb+10, 326
-				if u < .44 {
-					n = Climb + 8
+			if i < len(s.formArt) && s.formArt[i].head.art != nil {
+				s.formArt[i].rideCloud(c, top, d, u)
+			} else {
+				n, size := 16, 277.
+				if f[Climb] != nil {
+					n, size = Climb+10, 326
+					if u < .44 {
+						n = Climb + 8
+					}
+					if u > .72 && f[Scoop] != nil {
+						n = Scoop + 9
+					}
 				}
-				if u > .72 && f[Scoop] != nil {
-					n = Scoop + 9
-				}
+				p = grounded(f[n], top.x, top.y+7, size, d, -.055*math.Sin(2*pi*lift))
+				p.bend = .22 * beat(u, .06, .36, .55)
+				p.nod = -.04 * math.Sin(pi*lift)
+				p.paint(im, f[n])
 			}
-			p = grounded(f[n], top.x, top.y+7, size, d, -.055*math.Sin(2*pi*lift))
-			p.bend = .22 * beat(u, .06, .36, .55)
-			p.nod = -.04 * math.Sin(pi*lift)
-			p.paint(im, f[n])
 			for j := 0; j < 6; j++ {
 				v := float64(j)
-				star(c, p.foot.x+107*math.Cos(v*4), p.foot.y+59+42*v, 15*math.Sin(pi*lift), gold)
+				star(c, top.x+107*math.Cos(v*4), top.y+66+42*v, 15*math.Sin(pi*lift), gold)
 			}
 		case Scoot:
 			s.ride(im, c, f, i, t, x)

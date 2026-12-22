@@ -3,7 +3,6 @@ package play
 import (
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 
 	"github.com/fogleman/gg"
@@ -70,7 +69,18 @@ func wardrobeFor(f Frames) wardrobe {
 	panel.DrawImage(src, -147, -161)
 	shirt := panel.Image().(*image.RGBA)
 	shoe := image.NewRGBA(image.Rect(0, 0, 79, 46))
-	draw.Draw(shoe, shoe.Rect, boot, image.Pt(186, 348), draw.Src)
+	mask := gg.NewContextForRGBA(shoe)
+	mask.Translate(33, 23)
+	mask.Scale(1/.89, 1)
+	mask.MoveTo(-20, -10)
+	mask.CubicTo(-17, -17, 12, -18, 18, -11)
+	mask.CubicTo(22, -7, 39, -8, 37, 9)
+	mask.CubicTo(35, 22, -13, 21, -19, 14)
+	mask.QuadraticTo(-25, 10, -20, -10)
+	mask.ClosePath()
+	mask.Clip()
+	mask.Identity()
+	mask.DrawImage(boot, -186, -348)
 	// A relaxed, curled hand follows the cuff, including its original shading.
 	fist := gg.NewContext(42, 42)
 	fist.DrawCircle(21, 21, 19)
@@ -137,43 +147,95 @@ func segment(c *gg.Context, a, b point, col string, w float64) {
 func (q point) sub(v point) point { return point{q.x - v.x, q.y - v.y} }
 func (q point) length() float64   { return math.Hypot(q.x, q.y) }
 
+// garment draws a curved pattern piece between two joints. Map fabric in
+// the direction of the cut so cuffs, folds and print turn with the limb.
+func garment(c *gg.Context, a, b point, r0, r1 float64, strip *image.RGBA, lo, hi, dye float64, cuff bool) {
+	v := b.sub(a)
+	l := v.length()
+	if l < 1 {
+		return
+	}
+	x, y := c.TransformPoint(a.x, a.y)
+	u, w := c.TransformPoint(b.x, b.y)
+	cloth := material{strip, point{x, y}, point{u - x, w - y}, (r0 + r1) * math.Hypot(u-x, w-y) / l, lo, hi, dye}
+	c.Push()
+	defer c.Pop()
+	c.Translate(a.x, a.y)
+	c.Rotate(math.Atan2(v.y, v.x))
+	// Rounded shoulder, gathers above the cuff, a little ease at the elbow.
+	contour := func() {
+		c.MoveTo(0, -r0)
+		c.CubicTo(l*.29, -r0*1.07, l*.64, -r1*1.17, l*.79, -r1)
+		if cuff {
+			c.CubicTo(l*.95, -r1*1.16, l+1, -r1, l+2, -r1*.88)
+			c.CubicTo(l+7, -r1*.54, l+7, r1*.46, l+2, r1*.88)
+			c.QuadraticTo(l*.9, r1*1.18, l*.78, r1)
+		} else {
+			c.CubicTo(l+r1*1.51, -r1, l+r1*1.23, r1, l*.78, r1)
+		}
+		c.CubicTo(l*.58, r1*1.21, l*.36, r0*1.13, 0, r0)
+	}
+	contour()
+	c.CubicTo(-1.26*r0, r0, -1.36*r0, -r0, 0, -r0)
+	c.ClosePath()
+	c.SetFillStyle(cloth)
+	c.FillPreserve()
+	// The inside of the bend shares cloth. Only trace the outer contour.
+	if cuff {
+		c.ClearPath()
+		contour()
+	}
+	c.SetRGBA(.27, .14, .09, .64)
+	c.SetLineWidth(1.95)
+	c.Stroke()
+	if cuff {
+		c.MoveTo(l-6, -r1*.95)
+		c.CubicTo(l-1, -r1*.55, l-2, r1*.6, l-7, r1*.94)
+		c.SetRGBA(.28, .13, .08, .39)
+		c.SetLineWidth(1.65)
+		c.Stroke()
+		c.MoveTo(l-4, -r1*.91)
+		c.QuadraticTo(l+3, 0, l-5, r1*.85)
+		c.SetRGBA(1, .95, .84, .48)
+		c.SetLineWidth(2.5)
+		c.Stroke()
+	}
+}
+
 func leg(c *gg.Context, p legPose, k wardrobe, near bool) {
-	hip, knee, ankle := p.hip, p.knee, p.ankle
-	foot, angle := p.foot, p.angle
 	shade := 1.
 	if !near {
-		shade = .86
+		shade = .84
 	}
-
-	segment(c, hip, knee, seam, 51)
-	segment(c, knee, ankle, seam, 44)
-	cloth(c, k.shin, knee, ankle, 40, 0, 1, shade)
-	cloth(c, k.thigh, hip, knee, 47, 0, 1, shade)
+	// The boot is behind the hem. Its axis pivots at the ankle, never
+	// at the toe. Clip the old trouser edge from the source shoe.
 	c.Push()
-	c.Translate(foot.x, foot.y)
-	c.Rotate(angle)
-	c.Scale(.82, .86)
-	c.DrawImage(k.shoe, -29, -24)
+	c.Translate(p.foot.x, p.foot.y)
+	c.Rotate(p.angle)
+	c.Scale(.89, 1)
+	c.DrawImage(k.shoe, -33, -23)
 	c.Pop()
+	garment(c, p.hip, p.knee, 27, 22, k.thigh, 0, 1, shade, false)
+	garment(c, p.knee, p.ankle, 21.5, 18.5, k.shin, 0, 1, shade, true)
 }
 func shirt(c *gg.Context, a stancePose, k wardrobe) {
 	c.Push()
 	defer c.Pop()
 	c.Translate(a.hip.x, a.hip.y)
 	c.Rotate(a.lean)
-	c.Scale(.88, .90)
-	c.DrawImage(k.shirt, -49, -110)
+	// Continue the side seam under the arm and round the hem.
+	oval(c, "#C98961", 5, -88, 18, 15)
+	c.Scale(.96, .99)
+	c.DrawImage(k.shirt, -48, -104)
 }
 func sleeve(c *gg.Context, start, elbow, end point, k wardrobe, near bool) {
-	wrist := end.to(elbow, min(.55, 13/max(1., end.sub(elbow).length())))
+	wrist := end.to(elbow, min(.55, 14/max(1., end.sub(elbow).length())))
 	shade := 1.
 	if !near {
-		shade = .88
+		shade = .87
 	}
-	segment(c, start, elbow, seam, 40)
-	segment(c, elbow, wrist, seam, 36)
-	cloth(c, k.sleeve, start, elbow, 36, 0, .51, shade)
-	cloth(c, k.sleeve, elbow, wrist, 32, .5, 1, shade)
+	garment(c, start, elbow, 20.5, 17, k.sleeve, 0, .55, shade, false)
+	garment(c, elbow, wrist, 17, 15.7, k.sleeve, .46, 1, shade, true)
 }
 func relaxedHand(c *gg.Context, k wardrobe, hand, elbow point) {
 	c.Push()
@@ -182,34 +244,63 @@ func relaxedHand(c *gg.Context, k wardrobe, hand, elbow point) {
 	c.Rotate(math.Atan2(hand.y-elbow.y, hand.x-elbow.x) - 2.18)
 	c.DrawImage(k.fist, -21, -21)
 }
+
+// Rounded palm, a folded thumb and four fingers that curl towards the
+// palm as a catch closes. In racket space the thumb opposes the fingers.
 func palm(c *gg.Context, p point, angle, spread float64, handle bool) {
 	c.Push()
 	defer c.Pop()
 	c.Translate(p.x, p.y)
 	c.Rotate(angle)
-	oval(c, seam, 0, 0, 16, 15)
-	oval(c, skin, 0, 0, 14, 13)
+	oval(c, "#8F5037", 0, 0, 15.5, 14)
+	oval(c, "#F1A374", 0, 0, 14, 12.5)
+	oval(c, "#FFD09C", -2, -2, 11.5, 10)
 	if handle {
-		// Wrap the last three fingers over the grip, thumb across the index.
-		line(c, seam, 13, -22, 0, 21, 0)
-		line(c, "#285D67", 9, -21, 0, 21, 0)
-		for j := -1; j <= 1; j++ {
-			x := float64(j) * 7
-			line(c, seam, 8.8, x-1, -9, x+1, 2)
-			line(c, "#FFCC99", 6.3, x-1, -9, x+1, 2)
+		line(c, seam, 13, -20, 0, 22, 0)
+		line(c, "#29535F", 10, -21, 0, 21, 0)
+		line(c, foam, 3, -20, -5, -20, 5)
+	}
+	for j := 0; j < 4; j++ {
+		v := float64(j)
+		y := v*5.8 - 8.7
+		x := 12 + spread*(14-.9*math.Abs(y)) - v*.4
+		if handle {
+			x = v*6.5 - 10
+			c.MoveTo(x, -9)
+			c.QuadraticTo(x+2, -5, x+1, 3-v*.45)
+		} else {
+			c.MoveTo(4, y)
+			c.QuadraticTo(x*.8, y*(1+.44*spread), x, y*(1+.63*spread)+2-4*spread)
 		}
-		line(c, seam, 10, -8, 8, 5, 4)
-		line(c, skin, 7, -8, 8, 5, 4)
-		return
+		c.SetHexColor("#955338")
+		c.SetLineWidth(7.7)
+		c.StrokePreserve()
+		c.SetHexColor("#FFC18F")
+		c.SetLineWidth(5.6)
+		c.Stroke()
 	}
-	for j := -1; j <= 2; j++ {
-		y := float64(j)*6 - 3
-		x := 13 + spread*(13-math.Abs(y)*.75)
-		line(c, "#94563D", 7.3, 5, y, x, y*(1+.47*spread))
-		line(c, "#FFCA94", 5.3, 5, y, x, y*(1+.47*spread))
+	if handle {
+		c.MoveTo(-10, 8)
+		c.QuadraticTo(-5, 9, 4, 4)
+	} else {
+		c.MoveTo(-3, -6)
+		c.QuadraticTo(1, -11, 10-6*spread, -8-10*spread)
 	}
-	line(c, "#94563D", 9, -2, -8, 9, -9-9*spread)
-	line(c, skin, 6.5, -2, -8, 9, -9-9*spread)
+	c.SetLineWidth(10)
+	c.SetHexColor("#9A5534")
+	c.StrokePreserve()
+	c.SetHexColor("#FFD19C")
+	c.SetLineWidth(7)
+	c.Stroke()
+}
+func (a stancePose) head(c *gg.Context, k wardrobe) {
+	neck := a.hip.add(point{1, -94}.turn(a.lean))
+	c.Push()
+	defer c.Pop()
+	c.Translate(neck.x, neck.y)
+	c.Rotate(a.gaze)
+	c.Scale(.88, .88)
+	c.DrawImageAnchored(k.head, 0, 13, .51, 1)
 }
 
 func (a stancePose) draw(c *gg.Context, k wardrobe, kind int) {
@@ -245,23 +336,17 @@ func (a stancePose) draw(c *gg.Context, k wardrobe, kind int) {
 	if grip {
 		racket(c, a.free, a.racketHead())
 		palm(c, a.free, a.bat, 0, true)
-	} else if kind != Bag {
+	} else if kind != Bag && kind != Jianzi && kind != Football {
 		relaxedHand(c, k, a.free, a.farElbow)
 	} else {
-		palm(c, a.free, math.Atan2(a.free.y-a.farElbow.y, a.free.x-a.farElbow.x), .35, false)
+		palm(c, a.free, math.Atan2(a.free.y-a.farElbow.y, a.free.x-a.farElbow.x), .42+.43*a.open, false)
 	}
 	leg(c, a.lowerBody(false), k, false)
 	leg(c, a.lowerBody(true), k, true)
 	shirt(c, a, k)
-	neck := a.hip.add(point{1, -94}.turn(a.lean))
-	c.Push()
-	c.Translate(neck.x, neck.y)
-	c.Rotate(a.gaze)
-	c.Scale(.88, .88)
-	c.DrawImageAnchored(k.head, 0, 11, .51, 1)
-	c.Pop()
+	a.head(c, k)
 	sleeve(c, lead, a.nearElbow, a.hand, k, true)
-	if kind != Bag {
+	if kind != Bag && kind != Jianzi && kind != Football && kind != Badminton {
 		relaxedHand(c, k, a.hand, a.nearElbow)
 		return
 	}

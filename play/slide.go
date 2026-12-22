@@ -61,21 +61,31 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 		guide(c)
 	}
 	for i, f := range s.Cast {
-		elapsed := t - slideTurn*float64(i)
+		elapsed := t - (slideTurn-.19)*float64(i)
 		u := elapsed - 1.08
 		if elapsed >= 0 {
 			// Allow a full weight transfer on each tread without slowing the descent.
 			u = min(elapsed/climbDuration, 1)*2.37 + max(0., elapsed-climbDuration) - 1.08
 		}
 		// The second player walks onto the ladder as soon as it is clear.
-		if front != (u < -1.08 || u >= 3.36) {
+		turn := u < -1.08 && u >= -1.42 && s.costumes[i].shirt != nil
+		if front != ((u < -1.08 && !turn) || u >= 3.36) {
 			continue
 		}
 		p := pose{height: 214, dir: 1}
 		n := 0
 		switch {
+		case turn:
+			a := climbStride(0)
+			a.step = (u + 1.08) / .34
+			a.paint(im, c, f, s.costumes[i])
+			continue
 		case u < -1.08:
-			r := ease((u + 2.44) / 1.36)
+			walk := 1.7
+			if s.costumes[i].shirt != nil {
+				walk -= .34
+			}
+			r := ease((u + 2.78) / walk)
 			p.foot = point{332 - 277*r, 530 - 29*r}
 			p.tilt = .053 * math.Sin(4*t)
 			p.nod = .073 * math.Sin(4*t-.5)
@@ -88,11 +98,21 @@ func (s *Stage) slide(im *image.RGBA, c *gg.Context, t float64, front bool) {
 				p.dir = -1
 			}
 			contact(c, p.foot, 84, 11, 0, .31)
-		case u < 1.39:
+		case u < 1.29:
 			climbStride((u+1.08)/2.37).paint(im, c, f, s.costumes[i])
 			continue
 		case u < 1.93:
 			// Stay on the platform until both feet are down, squat, then sit.
+			if k := s.costumes[i]; k.shirt != nil {
+				r := clamp((u - 1.29) / .64)
+				at, body := sitOnDeck(r)
+				contact(c, point{at.x, track(0).y}, 36, 8, 0, .48*ease(r))
+				body.drawRide(im, k, at, climbProjection, 1, Slide)
+				if r < .29 {
+					wrapRail(c, rails[0].end, 0)
+				}
+				continue
+			}
 			r := ease((u - 1.43) / .5)
 			at := project(237+36*r, 144, 212-r)
 			p.foot = at

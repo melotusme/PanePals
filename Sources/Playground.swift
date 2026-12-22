@@ -249,8 +249,8 @@ final class Playground: NSImageView {
     }
     do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
   }
-  static func readFrame(from source: FileHandle, width: Int) -> (Data, CGImage)? {
-    let length = width * 576 * 4
+  static func readFrame(from source: FileHandle, width: Int, height: Int = 576) -> (Data, CGImage)? {
+    let length = width * height * 4
     var bytes = Data()
     while bytes.count < length {
       guard let chunk = try? source.read(upToCount: length - bytes.count), !chunk.isEmpty else {
@@ -260,7 +260,7 @@ final class Playground: NSImageView {
     }
     guard bytes.count == length, let provider = CGDataProvider(data: bytes as CFData),
       let cg = CGImage(
-        width: width, height: 576, bitsPerComponent: 8, bitsPerPixel: 32,
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
         bytesPerRow: width * 4,
         space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
