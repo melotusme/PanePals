@@ -1,7 +1,6 @@
 package play
 
 import (
-	"image"
 	"math"
 
 	"github.com/fogleman/gg"
@@ -151,37 +150,4 @@ func drawBag(c *gg.Context, b point, angle, u float64) {
 	}
 	star(c, 0, 0, 11, milk)
 	c.Pop()
-}
-
-func (s *Stage) toss(_ *image.RGBA, c *gg.Context, t float64) {
-	solo := len(s.Cast) == 1
-	socket := func(i int, t float64, solo bool) (point, float64) {
-		b, angle := bagGrip(i, t, solo)
-		b.x += s.offset(i)
-		return b, angle
-	}
-	b, angle := trajectory(t, solo, socket)
-	shade(c, b.x, ground, 15+b.y/20)
-	for i := range s.Cast {
-		s.player(c, i, thrower(i, t, solo))
-	}
-	u := math.Mod(t, tossPeriod) - release
-	drawBag(c, b, angle, u)
-	if u <= 0 || u >= catchTime-release {
-		// Curl the fingers over the near seam without hiding the embroidery.
-		i := int(t / tossPeriod)
-		if u > 0 {
-			i++
-		}
-		d := 1. - 2*float64(i%len(s.Cast))
-		c.Push()
-		c.Translate(b.x, b.y)
-		c.Rotate(angle)
-		for n := 0; n < 3; n++ {
-			x := -d * (20 - float64(n)*6)
-			line(c, seam, 7, x, 19, x+d*2, 12)
-			line(c, skin, 5, x, 19, x+d*2, 12)
-		}
-		c.Pop()
-	}
 }

@@ -116,13 +116,8 @@ func shade(c *gg.Context, x, y, w float64) {
 }
 func New(kind int, cast Cast) *Stage {
 	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
-	if kind == Taiji || kind == Baji || kind == Fly {
-		s.formArt = buildFormArt(cast)
-	}
-	if Sport(kind) || kind == Slide || kind == Swing || kind == Bounce || kind == Hang || kind == SwingStand || isPeek(kind) {
-		for _, f := range cast {
-			s.costumes = append(s.costumes, wardrobeFor(f))
-		}
+	if !s.hasCels() {
+		s.completeCels()
 	}
 	if Sport(kind) {
 		return s
@@ -158,8 +153,6 @@ func New(kind int, cast Cast) *Stage {
 		}
 		grass(c, 172, 528)
 		grass(f, 747, 523)
-	case Slide:
-		s.back, s.front = slideLayers()
 	case Bounce:
 		shade(c, 432, 538, 326)
 		for _, x := range []float64{190, 674, 310, 554} {
@@ -178,7 +171,6 @@ func New(kind int, cast Cast) *Stage {
 		grass(f, 110, 527)
 		grass(f, 733, 527)
 	case Dig, Castle, Treasure:
-		s.sandBodies = buildSandBodies(cast)
 		sandbox(c, f)
 	case Kite:
 		meadow(c)
@@ -226,39 +218,28 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 			extra := clamp((u - release) / (catchTime - release + s.airTime))
 			t = math.Floor(t/period)*tossPeriod + u - extra*s.airTime
 		}
-		return s.court(t)
+		return s.celCourt(t)
 	}
 	im := image.NewRGBA(s.back.Bounds())
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
 	switch s.Kind {
-	case Swing:
-		s.swing(im, c, t)
-	case Slide:
-		s.slide(im, c, t, false)
-	case Bounce:
-		s.bounce(im, c, t)
-	case Dig, Castle, Treasure:
-		s.sand(im, c, t)
-	case Kite:
-		s.kite(im, c, t)
+	case Swing, Slide, Bounce, Hang, SwingStand:
+		s.celRides(im, c, t)
+	case Dig, Castle, Treasure, Kite:
+		s.celSand(im, c, t)
 	case Taiji, Baji:
-		s.forms(im, c, t)
-	case Hide:
-		s.hide(im, c, t)
-	case PeekLeft, PeekRight, InsideLeft, InsideRight:
-		s.peek(im, t)
-	case NapTop, Hammock:
-		s.sleep(im, c, t)
-	case Hang, SwingStand:
-		s.hanging(im, c, t)
+		s.celForms(im, c, t)
 	case Fly, Scoot, Garden:
-		s.depart(im, c, t)
+		s.celDepart(im, c, t)
+	case Hide:
+		s.celHide(im, c, t)
+	case PeekLeft, PeekRight, InsideLeft, InsideRight:
+		s.celPeek(c, t)
+	case NapTop, Hammock:
+		s.celSleep(c, t)
 	}
 	draw.Draw(im, im.Bounds(), s.front, image.Point{}, draw.Over)
-	if s.Kind == Slide {
-		s.slide(im, c, t, true)
-	}
 	if s.Kind == Treasure {
 		draw.Draw(im, im.Bounds(), im, image.Pt(0, -25), draw.Src)
 		clear(im.Pix[:25*im.Stride])

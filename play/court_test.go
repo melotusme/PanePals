@@ -63,7 +63,8 @@ func TestCostumeFollowsPlayer(t *testing.T) {
 	for _, k := range []int{Bag, Badminton, Jianzi, Football} {
 		cast[0], cast[1] = cast[1], cast[0]
 		s := New(k, cast)
-		for i, w := range s.costumes {
+		for i, f := range s.Cast {
+			w := wardrobeFor(f)
 			want := cast[i][12].At(200, 220)
 			if w.shirt == nil || w.shirt.At(53, 59) != want || w.head.At(145, 80) != want || w.shoe.At(30, 20) != want {
 				t.Fatalf("costume mismatch in sport %d for player %d", k, i)

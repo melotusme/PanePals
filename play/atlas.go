@@ -23,7 +23,7 @@ const (
 	FormB       = 96
 )
 
-type Frames [FormB + 12]image.Image
+type Frames [firstCel + len(celKeys)*8]image.Image
 type Cast []Frames
 
 // A short-lived renderer needs only the sheets for its own scene.
@@ -45,6 +45,19 @@ func usesSheet(kind, base int) bool {
 }
 func (f *Frames) LoadExtras(dir string) { f.loadExtras(dir, -1) }
 func (f *Frames) loadExtras(dir string, kind int) {
+	f.loadCels(dir, kind)
+	if kind >= 0 && kind < SceneCount {
+		complete := true
+		for _, key := range sceneSheets[kind] {
+			if f[celBase(key)] == nil {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			return
+		}
+	}
 	for i, name := range []string{"slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png"} {
 		if kind >= 0 && !usesSheet(kind, Climb+i*12) {
 			continue

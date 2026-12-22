@@ -60,24 +60,35 @@ func TestSillReach(t *testing.T) {
 }
 
 func TestSillPortrait(t *testing.T) {
-	// Mark the eye on a right-facing portrait. The insect passes behind it,
-	// including the initial reveal and the final wave on all four edges.
-	f := image.NewRGBA(image.Rect(0, 0, 384, 416))
-	draw.Draw(f, image.Rect(110, 30, 283, 393), image.NewUniform(color.RGBA{0, 0, 255, 255}), image.Point{}, draw.Src)
+	// An asymmetric gaze in an opaque silhouette. The blue eye should stay
+	// visible and on the correct side of the head, even during the wave.
 	for _, kind := range []int{PeekLeft, PeekRight, InsideLeft, InsideRight} {
-		s := New(kind, Cast{Frames{9: f, 12: f, 13: f, Climb: f}})
-		for _, at := range []float64{.9, 1.01, 3.25, 6.3} {
+		var f Frames
+		for n := 0; n < 8; n++ {
+			art := image.NewRGBA(image.Rect(0, 0, 180, 280))
+			draw.Draw(art, art.Rect, image.NewUniform(color.RGBA{255, 0, 0, 255}), image.Point{}, draw.Src)
+			draw.Draw(art, image.Rect(136, 50, 156, 67), image.NewUniform(color.RGBA{0, 0, 255, 255}), image.Point{}, draw.Src)
+			f[celBase(sceneSheets[kind][0])+n] = art
+		}
+		s := New(kind, Cast{f})
+		for _, at := range []float64{.90, 1.01, 3.25, 6.3, 6.95} {
 			im := s.Frame(at)
-			inside := kind == InsideLeft || kind == InsideRight
-			p := watchButterfly(at, inside)
-			eye := p.hip.add(point{1, -94}.turn(p.lean)).add(point{28, -48}.turn(p.gaze))
-			x := int(eye.x * p.facing * 1.56)
-			if kind == PeekLeft || kind == InsideRight {
-				x = W - 1 - x
+			left, right, eyes, center := W, 0, 0, 0
+			for y := 110; y < 440; y++ {
+				for x := 0; x < W; x++ {
+					px := im.RGBAAt(x, y)
+					if px.R == 255 && px.G == 0 && px.B == 0 {
+						left = min(left, x)
+						right = max(right, x)
+					}
+					if px.B == 255 && px.G == 0 && px.R == 0 {
+						eyes++
+						center += x
+					}
+				}
 			}
-			y := 45 + int((273+eye.y)*1.56)
-			if im.RGBAAt(x, y).B < 250 {
-				t.Fatalf("eye covered at %.2f on rim %d: %v", at, kind, im.RGBAAt(x, y))
+			if eyes < 600 || left >= right || (2*center > eyes*(left+right)) != (kind == PeekLeft || kind == InsideLeft) || (left < W/2) != (kind == PeekRight || kind == InsideLeft) {
+				t.Fatalf("lost gaze at %.2f on rim %d, bounds [%d,%d], eye pixels %d", at, kind, left, right, eyes)
 			}
 		}
 	}

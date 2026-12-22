@@ -1,7 +1,6 @@
 package play
 
 import (
-	"image"
 	"math"
 
 	"github.com/fogleman/gg"
@@ -34,20 +33,6 @@ func (s *Stage) origin(i int) (x, d float64) {
 		x = W - x
 	}
 	return x + s.offset(i), d
-}
-func (s *Stage) player(c *gg.Context, i int, a stancePose) {
-	x, d := s.origin(i)
-	for _, foot := range []point{a.front, a.back} {
-		weight := ease((foot.y + 78) / 59)
-		c.SetRGBA(.2, .13, .09, .046+.13*weight)
-		c.DrawEllipse(x+d*(foot.x+6), ground+1, 31+13*weight, 6+3*weight)
-		c.Fill()
-	}
-	c.Push()
-	c.Translate(x, ground)
-	c.Scale(d, 1)
-	a.draw(c, s.costumes[i], s.Kind)
-	c.Pop()
 }
 func (a stancePose) racketHead() point { return a.free.add(point{110, 0}.turn(a.bat)) }
 
@@ -242,60 +227,4 @@ func passFraction(k int, u float64) float64 {
 		return u * (1.64 - .64*u)
 	}
 	return u
-}
-func (s *Stage) court(t float64) *image.RGBA {
-	im := image.NewRGBA(image.Rect(0, 0, max(W, s.width), H))
-	c := gg.NewContextForRGBA(im)
-	if s.Kind == Bag {
-		s.toss(im, c, t)
-		return im
-	}
-	span := period(s.Kind)
-	// Show the backswing before the first strike. Begin on the last
-	// incoming shot so the cycle wraps without an extra wait.
-	t = math.Mod(t+span*6-.54, span*6)
-	j := int(t / span)
-	u := t/span - float64(j)
-	from, to := j%len(s.Cast), (j+1)%len(s.Cast)
-	_, a := s.shot(from, float64(j)*span)
-	_, b := s.shot(to, float64(j+1)*span)
-	for i := range s.Cast {
-		pose, _ := s.shot(i, t)
-		s.player(c, i, pose)
-	}
-	dx := b.x - a.x
-	r := passFraction(s.Kind, u)
-	p := a.to(b, r)
-	if len(s.Cast) == 1 {
-		p.x += 152 * math.Sin(pi*u)
-		dx = 152 * pi * math.Cos(pi*u)
-	}
-	peak := float64(225 + 26*(j%3))
-	angle := .24 * math.Sin(2*pi*u)
-	switch s.Kind {
-	case Badminton:
-		peak = 83 + float64(j%3)*13
-		if len(s.Cast) > 1 {
-			dx *= 1.55 - 1.1*u
-		}
-		angle = math.Atan2(-dx, 4*peak*(2*u-1))
-	case Football:
-		peak = 48 + float64(j%3)*41
-		angle = (p.x - a.x) / 33
-		if j%3 == 0 {
-			// A lower pass travels in two arcs, losing energy on the bounce.
-			const bounce = .56
-			const turf = ground - 33
-			if u < bounce {
-				p.y = mix(a.y, turf, u/bounce) - 740*u*(bounce-u)
-			} else {
-				p.y = mix(turf, b.y, (u-bounce)/(1-bounce)) - 740*(u-bounce)*(1-u)
-			}
-			peak = 0
-		}
-	}
-	p.y -= 4 * peak * u * (1 - u)
-	shade(c, p.x, 520, 13+p.y/24)
-	shuttle(c, s.Kind, p, angle)
-	return im
 }

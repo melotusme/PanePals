@@ -59,6 +59,13 @@ struct Pack {
     if pack.companion { names.append("spritesheet.webp") }
     if includeFrames {
       names += (0..<24).map { "\($0).png" }
+      let cels = [
+        "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite", "kitehelp",
+        "tai-a", "tai-b", "tai-c", "tai-d", "baji", "baji-b", "fly", "scoot", "garden",
+        "hide", "peek", "outer", "sleep", "hammock", "throw", "windup", "catch",
+        "badminton", "overhead", "feather", "football",
+      ]
+      names += cels.map { "cel-" + $0 + ".png" }.filter { file(dir, $0, limit: 8 << 20) != nil }
       names += ["slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png"].filter {
         file(dir, $0, limit: 12 << 20) != nil
       }

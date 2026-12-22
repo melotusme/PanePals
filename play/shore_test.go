@@ -28,6 +28,7 @@ func TestSandArmAndBladeContacts(t *testing.T) {
 	for _, n := range []int{1, 2} {
 		for _, kind := range []int{Dig, Castle, Treasure} {
 			s := New(kind, sandTestCast(n))
+			s.sandBodies = buildSandBodies(s.Cast)
 			for i := range s.Cast {
 				if s.sandBodies[i].legs.art == nil {
 					t.Fatal("expected an articulated pose")
