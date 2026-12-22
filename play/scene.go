@@ -36,10 +36,14 @@ const (
 	InsideRight
 	Hammock
 	SwingStand
+	HighFive
+	Boop
 	SceneCount
 )
 
 type Stage struct {
+	swingPhase  *float64
+	alternate   bool
 	airTime     float64
 	costumes    []wardrobe
 	formArt     []formArt
@@ -115,7 +119,9 @@ func shade(c *gg.Context, x, y, w float64) {
 	c.Fill()
 }
 func New(kind int, cast Cast) *Stage {
-	s := &Stage{Cast: cast, Kind: kind, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
+	base := BaseScene(kind)
+	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
+	kind = base
 	if !s.hasCels() {
 		s.completeCels()
 	}
@@ -127,7 +133,11 @@ func New(kind int, cast Cast) *Stage {
 	switch kind {
 	case Swing:
 		shade(c, 443, 529, 379)
-		for _, x := range []float64{157, 726} {
+		left, right := 157., 726.
+		if s.alternate {
+			left, right = 88, 776
+		}
+		for _, x := range []float64{left, right} {
 			k := 1.
 			if x < 400 {
 				k = -1
@@ -137,9 +147,9 @@ func New(kind int, cast Cast) *Stage {
 				bar(c, foam, 20, x+k*d, 494, x+k*d, 512)
 			}
 		}
-		bar(c, coral, 35, 137, 59, 746, 59)
-		line(c, "#FFB685", 6, 143, 50, 737, 50)
-		for _, x := range []float64{157, 726} {
+		bar(c, coral, 35, left-20, 59, right+20, 59)
+		line(c, "#FFB685", 6, left-14, 50, right+11, 50)
+		for _, x := range []float64{left, right} {
 			bolt(c, x, 59)
 		}
 		for i := 0; i < 5; i++ {
@@ -181,11 +191,16 @@ func clamp(t float64) float64 { return min(1, max(0, t)) }
 func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
 	switch s.Kind {
+	case HighFive, Boop:
+		return 2.6
 	case Taiji:
 		return taiSeconds
 	case Baji:
 		return 6.4
 	case Slide:
+		if s.alternate {
+			return 3.28 + climbDuration + 3.35
+		}
 		return float64(len(s.Cast))*slideTurn + 2.10
 	case Dig, Castle, Treasure:
 		return 8.5
@@ -224,6 +239,8 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
 	switch s.Kind {
+	case HighFive, Boop:
+		s.greeting(c, t)
 	case Swing, Slide, Bounce, Hang, SwingStand:
 		s.celRides(im, c, t)
 	case Dig, Castle, Treasure, Kite:

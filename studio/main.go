@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"github.com/melotusme/PanePals/play"
 	"os"
@@ -11,6 +12,12 @@ import (
 
 func main() {
 	a := os.Args[1:]
+	if len(a) == 1 && a[0] == "duets" {
+		if json.NewEncoder(os.Stdout).Encode(play.Duets) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(a) < 3 || len(a) > 4 {
 		os.Exit(2)
 	}
@@ -18,7 +25,7 @@ func main() {
 	if a[0] != "pair" && a[0] != "orca" {
 		var err error
 		n, err = strconv.Atoi(a[1])
-		if (a[0] != "play" && a[0] != "pin" && a[0] != "snap") || err != nil || n < 0 || n >= play.SceneCount {
+		if (a[0] != "play" && a[0] != "pin" && a[0] != "snap") || err != nil || !play.ValidScene(n) {
 			os.Exit(2)
 		}
 	}
@@ -39,6 +46,11 @@ func main() {
 		return
 	}
 	stage := play.New(n, cast)
+	var source int
+	var seconds float64
+	if _, err := fmt.Sscanf(os.Getenv("PANEPALS_JOIN_SWING"), "%d %f", &source, &seconds); err == nil {
+		stage.JoinSwing(source, seconds)
+	}
 	pin := a[0] != "play"
 	width := uint32(play.W)
 	start := 0
@@ -50,7 +62,7 @@ func main() {
 	for i := start; ; i++ {
 		// Only window sports need a variable-width surface. Read the current
 		// width from the parent before each frame, including live resizes.
-		if play.Sport(n) && os.Getenv("PANEPALS_COURT") == "1" {
+		if play.Sport(stage.Kind) && os.Getenv("PANEPALS_COURT") == "1" {
 			if binary.Read(os.Stdin, binary.LittleEndian, &width) != nil || width < play.W || width > 6*play.H {
 				return
 			}

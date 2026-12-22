@@ -3,16 +3,17 @@ import Cocoa
 // Keep keyboard handling on the focused window. In particular Command-Up/Down
 // should still navigate documents in every other app.
 final class AnimationReview: NSWindow {
-  static let scenes: [(kind: Int, label: String)] = [
-    (19, "踢毽子"), (6, "丢沙包"), (18, "打羽毛球"), (20, "踢足球"),
-    (0, "荡秋千"), (1, "滑滑梯"), (2, "跳蹦床"), (3, "挖沙"), (4, "堆沙堡"),
-    (5, "放风筝"), (7, "花园躲猫猫"), (8, "太极拳"), (9, "八极拳"),
-    (10, "窗口外侧 · 左侧探头"), (11, "窗口外侧 · 右侧探头"),
-    (21, "窗口内侧 · 左侧探头"), (22, "窗口内侧 · 右侧探头"),
-    (12, "下沿挖宝"), (13, "靠窗睡觉"), (23, "吊床睡觉"),
-    (14, "悬挂秋千"), (24, "支架秋千"),
-    (15, "踩云退场"), (16, "滑板车退场"), (17, "花丛退场"),
-  ]
+  static let scenes: [(kind: Int, label: String)] =
+    [
+      (19, "踢毽子"), (6, "丢沙包"), (18, "打羽毛球"), (20, "踢足球"),
+      (0, "荡秋千"), (1, "滑滑梯"), (2, "跳蹦床"), (3, "挖沙"), (4, "堆沙堡"),
+      (5, "放风筝"), (7, "花园躲猫猫"), (8, "太极拳"), (9, "八极拳"),
+      (10, "窗口外侧 · 左侧探头"), (11, "窗口外侧 · 右侧探头"),
+      (21, "窗口内侧 · 左侧探头"), (22, "窗口内侧 · 右侧探头"),
+      (12, "下沿挖宝"), (13, "靠窗睡觉"), (23, "吊床睡觉"),
+      (14, "悬挂秋千"), (24, "支架秋千"),
+      (15, "踩云退场"), (16, "滑板车退场"), (17, "花丛退场"),
+    ] + Duet.extras.map { ($0.code, $0.title) }
   static var count: Int { scenes.count + Pet.actions.count }
   static func wrapped(_ i: Int) -> Int { (i % count + count) % count }
   private let canvas = NSImageView()
@@ -168,7 +169,8 @@ final class AnimationReview: NSWindow {
 
   @objc private func revisit() {
     guard let frame = prefs.dictionary(forKey: noteKey)?["frame"] as? Int,
-      frame >= 0, frame <= Int32.max else { return }
+      frame >= 0, frame <= Int32.max
+    else { return }
     playFrom(reviewFrame(frame))
   }
 
@@ -276,11 +278,13 @@ final class AnimationReview: NSWindow {
     var offset = 0.0
     var facing = 1
     if let motion = DailyMotion(rawValue: action) {
-      let t = motion == .jump
+      let t =
+        motion == .jump
         ? Double(dailyFrame % JumpPoses.count) / JumpPoses.fps
         : time.truncatingRemainder(dividingBy: motion.duration + 0.64)
       if t <= motion.duration {
-        pose = motion.pose(at: t, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        pose = motion.pose(
+          at: t, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
       }
       if motion == .walk {
         let distance = t <= motion.duration ? pose.distance : DailyMotion.strideDistance
@@ -413,8 +417,11 @@ final class AnimationReview: NSWindow {
 }
 
 func verifyAnimationReview() {
-  precondition(AnimationReview.scenes.map(\.kind).sorted() == Array(0..<25))
+  let kinds = AnimationReview.scenes.map(\.kind)
+  precondition(kinds.sorted() == Array(0..<27) + Array(100...114) + Array(118...124))
   precondition(AnimationReview.wrapped(-1) == AnimationReview.count - 1)
   precondition(AnimationReview.wrapped(AnimationReview.count) == 0)
-  for n in Pet.actions.indices where DailyMotion(rawValue: n) == nil { precondition(!Pet.poses(n).isEmpty) }
+  for n in Pet.actions.indices where DailyMotion(rawValue: n) == nil {
+    precondition(!Pet.poses(n).isEmpty)
+  }
 }

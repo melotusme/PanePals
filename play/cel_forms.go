@@ -149,6 +149,10 @@ func (s *Stage) celForms(_ *image.RGBA, c *gg.Context, t float64) {
 			size = 350
 		}
 		u := max(0., t-.14*float64(i)*beat(t, 0, .87, s.Duration()))
+		if s.alternate {
+			u = t
+			d = 1
+		}
 		var key string
 		var n int
 		var height float64

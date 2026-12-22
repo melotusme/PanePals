@@ -40,6 +40,7 @@ final class PetGesture {
   private var distance: CGFloat = 0
   private var pending: DispatchWorkItem?
   private var motion: Motion?
+  var jumping: Bool { motion?.steps == 0 }
   var active: Bool { motion != nil || pending != nil }
   private struct Motion {
     let start: NSPoint
@@ -52,6 +53,7 @@ final class PetGesture {
   static func addGuide(_ menu: NSMenu) {
     let guide = menu.group("鼠标操作")
     guide.addItem(withTitle: "单击 · 双击 · 拖动", action: nil, keyEquivalent: "")
+    guide.addItem(withTitle: "拖到搭档身上 · 松手一起玩", action: nil, keyEquivalent: "")
     guide.addItem(.separator())
     for mode in PetMode.allCases {
       guide.addItem(withTitle: mode.guide, action: nil, keyEquivalent: "")
@@ -140,6 +142,7 @@ final class PetGesture {
     let actors = team
     for actor in actors { actor.drag = nil }
     if pet.moved {
+      if mode == .normal, controller.director.join(pet, at: NSEvent.mouseLocation) { return }
       for actor in actors {
         if mode != .control {
           let f = actor.panel.frame

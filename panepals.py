@@ -49,6 +49,83 @@ def toggle_login():
 def terminal_name():
     return "Herdr" if settings.get("showTerminalLayers") is True else "终端面板"
 
+# Match the two greeting exposure sheets used by the native stage.
+GREETINGS = (
+    ("greet", (0,9,16,24,28,34,42,58), (206,104,79,32,-5,76,113,138), (9,10,15,3,16,4,8,2)),
+    ("boop", (0,10,18,25,32,43,50,59), (206,119,68,26,-3,96,75,39), (9,10,11,12,2,17,15,8)),
+)
+
+def greeting_drawings(pet, key, fallback, mirror):
+    path=BASE/"Packs"/pet.key/f"cel-{key}.png"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>8<<20:
+            raise ValueError()
+        with path.open("rb") as stream:
+            header=stream.read(24)
+        w,h=(int.from_bytes(header[i:i+4],"big") for i in (16,20))
+        if (header[:8]!=bytes.fromhex("89504e470d0a1a0a") or
+                not 384<=w<=2048 or w%4 or h*2!=w):
+            raise ValueError()
+        sheet=GdkPixbuf.Pixbuf.new_from_file(str(path))
+        cells=[]
+        size=w//4
+        for n in range(8):
+            cell=sheet.new_subpixbuf(n%4*size,n//4*size,size,size)
+            cell=cell.scale_simple(156,156,GdkPixbuf.InterpType.BILINEAR)
+            reach=78
+            if cell.get_has_alpha():
+                pixels=cell.get_pixels()
+                stride=cell.get_rowstride()
+                right=max(x for y in range(156) for x in range(156)
+                          if pixels[y*stride+x*4+3]>=48)
+                reach=right-77
+            cells.append((Gdk.Texture.new_for_pixbuf(cell.flip(True) if mirror else cell),reach))
+        return cells
+    except (GLib.Error,OSError,ValueError):
+        return [(pet.frames[i],57) for i in fallback]
+
+class Meeting:
+    def __init__(self,host,guest):
+        self.app=host.app
+        self.pair=(host,guest)
+        self.origins=(host.pos,guest.origin)
+        key,self.ticks,self.gaps,fallback=GREETINGS[self.app.turn]
+        self.app.turn=(self.app.turn+1)%len(GREETINGS)
+        self.sheets=[greeting_drawings(p,key,fallback,i==1) for i,p in enumerate(self.pair)]
+        self.timer=0
+        self.frame=0
+        monitor=host.window.get_display().get_monitors().get_item(0).get_geometry()
+        self.center=max(117,min(host.pos[0],monitor.width-290))
+        for p in self.pair:
+            p.action(0)
+            p.seq=[]
+        self.app.meeting=self
+        self.step()
+
+    def step(self):
+        n=self.frame
+        if n==8:
+            self.timer=0
+            self.finish()
+            return False
+        for i,p in enumerate(self.pair):
+            texture,reach=self.sheets[i][n]
+            p.place(self.center+(1-2*i)*(reach+self.gaps[n]*.17),self.origins[0][1])
+            p.picture.set_from_paintable(texture)
+        self.frame+=1
+        duration=(self.ticks+(78,))[n+1]-self.ticks[n]
+        self.timer=GLib.timeout_add(round(duration*1000/30),self.step)
+        return False
+
+    def finish(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        for p,origin in zip(self.pair,self.origins):
+            p.place(*origin)
+            p.picture.set_from_paintable(p.frames[0])
+            p.last=0
+        self.app.meeting=None
+
 class Pet:
     def __init__(self, app, i):
         self.index=i
@@ -74,6 +151,7 @@ class Pet:
         self.drag.connect("drag-begin",self.begin)
         self.drag.connect("drag-update",self.move)
         self.drag.connect("drag-end",self.end)
+        self.drag.connect("cancel",self.cancel_drag)
         self.picture.add_controller(self.drag)
         self.menu_click=Gtk.GestureClick.new()
         self.menu_click.set_button(3)
@@ -85,6 +163,7 @@ class Pet:
         self.pos=settings.get(self.key,[18+i*154,18])
         self.place(*self.pos)
         self.sleeping=False
+        self.dragging=False
         self.hop_timer=0
         self.action(0)
         GLib.timeout_add(100,self.tick)
@@ -96,6 +175,9 @@ class Pet:
         Layer.set_margin(self.window,Layer.Edge.BOTTOM,self.pos[1])
 
     def begin(self,g,x,y):
+        if self.app.meeting:
+            self.app.meeting.finish()
+        self.dragging=True
         self.origin=self.pos
         self.moved=False
 
@@ -105,8 +187,23 @@ class Pet:
             # Coordinates are local to the moving surface.
             self.place(self.pos[0]-x,self.pos[1]-y)
 
+    def cancel_drag(self,*args):
+        if self.dragging:
+            self.dragging=False
+            self.place(*self.origin)
+            self.moved=False
+
     def end(self,g,x,y):
+        if not self.dragging:
+            return
+        self.dragging=False
         if self.moved:
+            visible=[p for p in self.app.pets if p.window.get_visible()]
+            if len(visible)==2 and self in visible:
+                other=next(p for p in visible if p is not self)
+                if abs(self.pos[0]-other.pos[0])<=52 and abs(self.pos[1]-other.pos[1])<=69:
+                    Meeting(other,self)
+                    return
             settings[self.key]=self.pos
             save()
         else:
@@ -144,6 +241,8 @@ class Pet:
         return True
 
     def tick(self):
+        if self.dragging or (self.app.meeting and self in self.app.meeting.pair):
+            return True
         if self.hop_timer or not self.window.get_visible():
             return True
         now=time.monotonic()
@@ -170,6 +269,8 @@ class Pet:
         return True
 
     def menu(self,*args):
+        if self.app.meeting:
+            self.app.meeting.finish()
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
         def section(name):
             group=Gtk.Expander(label=name)
@@ -211,6 +312,8 @@ class Desktop(Gtk.Application):
         style=Gtk.CssProvider()
         style.load_from_data(b"window.pet { background: transparent; box-shadow:none; } .notice {background:#e2f6ed;color:#164936;border-radius:15px;padding:12px;font-weight:bold;}")
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.meeting=None
+        self.turn=0
         self.packs=load()
         self.pets=[Pet(self,i) for i in range(len(self.packs))]
         for p in self.pets:p.window.present()

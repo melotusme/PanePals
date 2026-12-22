@@ -76,6 +76,9 @@ var strikes = map[int][]celHold{
 func (s *Stage) strikeCel(i int, t float64) courtDrawing {
 	span := period(s.Kind)
 	u := math.Remainder(t-float64(i)*span, span*float64(len(s.Cast)))
+	if s.alternate {
+		u = math.Remainder(t, span)
+	}
 	n := heldCel(u, strikes[s.Kind])
 	a := s.onCourt(i, sceneSheets[s.Kind][n/8], n%8, 0)
 	switch s.Kind {
@@ -127,7 +130,7 @@ func (s *Stage) bagCel(i int, t float64) courtDrawing {
 	j := int(math.Floor((t + 1e-8) / tossPeriod))
 	u := t - float64(j)*tossPeriod
 	m := receiveMarks[heldCel(u, receiveCels)]
-	if i == j%len(s.Cast) && u < 1.38 {
+	if (s.alternate || i == j%len(s.Cast)) && u < 1.38 {
 		m = serveMarks[heldCel(u, serveCels)]
 	}
 	a := s.onCourt(i, m.key, m.n, m.shift)
@@ -138,15 +141,29 @@ func (s *Stage) bagCel(i int, t float64) courtDrawing {
 
 func (s *Stage) celToss(c *gg.Context, t float64) {
 	t = math.Mod(t, 4*tossPeriod)
-	p, angle := trajectory(t, len(s.Cast) == 1, func(i int, t float64, _ bool) (point, float64) {
-		a := s.bagCel(i, t)
-		return a.mark, a.angle
-	})
-	shade(c, p.x, ground, 15+p.y/20)
 	for i := range s.Cast {
 		s.bagCel(i, t).paint(c)
 	}
-	drawBag(c, p, angle, math.Mod(t, tossPeriod)-release)
+	for pass := 0; pass < s.passes(); pass++ {
+		p, angle := trajectory(t, len(s.Cast) == 1, func(i int, t float64, _ bool) (point, float64) {
+			i ^= pass
+			a := s.bagCel(i, t)
+			return a.mark, a.angle
+		})
+		if pass == 1 {
+			u := clamp((math.Mod(t, tossPeriod) - release) / (catchTime - release))
+			p.y += 4 * 105 * u * (1 - u)
+			angle -= 4 * pi * u * (1 - 2*float64(int(t/tossPeriod)%2))
+		}
+		shade(c, p.x, ground, 15+p.y/20)
+		drawBag(c, p, angle, math.Mod(t, tossPeriod)-release)
+	}
+}
+func (s *Stage) passes() int {
+	if s.alternate {
+		return 2
+	}
+	return 1
 }
 func (s *Stage) celCourt(t float64) *image.RGBA {
 	im := image.NewRGBA(image.Rect(0, 0, max(W, s.width), H))
@@ -161,45 +178,62 @@ func (s *Stage) celCourt(t float64) *image.RGBA {
 	t = math.Mod(t+span*6-.54, span*6)
 	j := int(t / span)
 	u := t/span - float64(j)
-	from, to := j%len(s.Cast), (j+1)%len(s.Cast)
-	a := s.strikeCel(from, float64(j)*span).mark
-	b := s.strikeCel(to, float64(j+1)*span).mark
 	for i := range s.Cast {
 		s.strikeCel(i, t).paint(c)
 	}
-	dx := b.x - a.x
-	r := passFraction(s.Kind, u)
-	p := a.to(b, r)
-	if len(s.Cast) == 1 {
-		p.x += 152 * math.Sin(pi*u)
-		dx = 152 * pi * math.Cos(pi*u)
-	}
-	peak := float64(225 + 26*(j%3))
-	angle := .24 * math.Sin(2*pi*u)
-	switch s.Kind {
-	case Badminton:
-		peak = min(83+float64(j%3)*13, min(a.y, b.y)-49)
-		if len(s.Cast) > 1 {
-			dx *= 1.55 - 1.1*u
+	for pass := 0; pass < s.passes(); pass++ {
+		from, to := (j+pass)%len(s.Cast), (j+pass+1)%len(s.Cast)
+		a := s.strikeCel(from, float64(j)*span).mark
+		b := s.strikeCel(to, float64(j+1)*span).mark
+
+		dx := b.x - a.x
+		r := passFraction(s.Kind, u)
+		p := a.to(b, r)
+		if len(s.Cast) == 1 {
+			p.x += 152 * math.Sin(pi*u)
+			dx = 152 * pi * math.Cos(pi*u)
 		}
-		angle = math.Atan2(-dx, 4*peak*(2*u-1))
-	case Football:
-		peak = 48 + float64(j%3)*41
-		angle = (p.x - a.x) / 33
-		if j%3 == 0 {
-			// A lower pass travels in two arcs, losing energy on the bounce.
-			const bounce = .56
-			const turf = ground - 33
-			if u < bounce {
-				p.y = mix(a.y, turf, u/bounce) - 740*u*(bounce-u)
-			} else {
-				p.y = mix(turf, b.y, (u-bounce)/(1-bounce)) - 740*(u-bounce)*(1-u)
+		peak := float64(225 + 26*(j%3))
+		angle := .24 * math.Sin(2*pi*u)
+		switch s.Kind {
+		case Badminton:
+			peak = min(83+float64(j%3)*13, min(a.y, b.y)-49)
+			if len(s.Cast) > 1 {
+				dx *= 1.55 - 1.1*u
 			}
-			peak = 0
+			angle = math.Atan2(-dx, 4*peak*(2*u-1))
+		case Football:
+			peak = 48 + float64(j%3)*41
+			angle = (p.x - a.x) / 33
+			if j%3 == 0 && !s.alternate {
+				// A lower pass travels in two arcs, losing energy on the bounce.
+				const bounce = .56
+				const turf = ground - 33
+				if u < bounce {
+					p.y = mix(a.y, turf, u/bounce) - 740*u*(bounce-u)
+				} else {
+					p.y = mix(turf, b.y, (u-bounce)/(1-bounce)) - 740*(u-bounce)*(1-u)
+				}
+				peak = 0
+			}
 		}
+		// Keep a full ball diameter between the two arcs at midcourt.
+		if s.alternate {
+			switch s.Kind {
+			case Football:
+				peak = []float64{142, 38}[pass]
+			case Badminton:
+				if pass == 1 {
+					peak -= 66
+				}
+				angle = math.Atan2(-dx, 4*peak*(2*u-1))
+			case Jianzi:
+				peak -= float64(pass) * 104
+			}
+		}
+		p.y -= 4 * peak * u * (1 - u)
+		shade(c, p.x, 520, 13+p.y/24)
+		shuttle(c, s.Kind, p, angle)
 	}
-	p.y -= 4 * peak * u * (1 - u)
-	shade(c, p.x, 520, 13+p.y/24)
-	shuttle(c, s.Kind, p, angle)
 	return im
 }

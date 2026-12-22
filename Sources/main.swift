@@ -391,6 +391,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 if CommandLine.arguments.contains("--verify") {
   verifyRims()
+  verifyEncounters()
   verifyAnimationReview()
   verifyDailyMotion()
   testSessions()

@@ -26,6 +26,7 @@ done
 lipo -create .build/{arm64,x86_64} -output "$app/Contents/MacOS/PanePals"
 lipo -create .build/stage-{arm64,x86_64} -output "$app/Contents/Helpers/Stage"
 codesign -f -s - --timestamp=none "$app/Contents/Helpers/Stage"
+go run ./studio duets > "$app/Contents/Resources/Duets.json"
 cp THIRD_PARTY.md "$app/Contents/Resources/"
 strip -x "$app/Contents/MacOS/PanePals"
 codesign -f -s - --timestamp=none "$app"

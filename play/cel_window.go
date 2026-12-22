@@ -7,6 +7,13 @@ import (
 	"github.com/fogleman/gg"
 )
 
+func (s *Stage) partnerClock(t float64, i int, delay, period float64) float64 {
+	if s.alternate {
+		delay = 0
+	}
+	return math.Mod(t+float64(i)*delay, period)
+}
+
 var hidingCels = []celHold{
 	{0, 0}, {.24, 1}, {.52, 2}, {.72, 3}, {.96, 4}, {2.61, 3}, {2.93, 5}, {3.17, 6},
 	{3.57, 7}, {4.14, 5}, {4.5, 6}, {5.14, 0}, {5.6, 1}, {6.0, 2}, {6.52, 3}, {7.12, 4}, {7.57, 7}, {7.84, 1},
@@ -16,7 +23,7 @@ func (s *Stage) celHide(im *image.RGBA, c *gg.Context, t float64) {
 	bed := gg.NewContextForRGBA(im.SubImage(image.Rect(0, 0, W, 506)).(*image.RGBA))
 	for i := range s.Cast {
 		d := 1. - 2*float64(i)
-		u := math.Mod(t+float64(i)*4, 8)
+		u := s.partnerClock(t, i, 4, 8)
 		x := 432.
 		if len(s.Cast) > 1 {
 			x -= 179 * d
@@ -52,7 +59,7 @@ func (s *Stage) celPeek(c *gg.Context, t float64) {
 		edge = W
 	}
 	for i := range s.Cast {
-		u := math.Mod(t+float64(i)*3.57, 8)
+		u := s.partnerClock(t, i, 3.57, 8)
 		n := heldCel(u, peekCels)
 		art := s.cel(i, sceneSheets[s.Kind][0], n)
 		h, y := 414., 512.
@@ -95,7 +102,7 @@ func (s *Stage) celSleep(c *gg.Context, t float64) {
 			x -= 179 * d
 			half = 166
 		}
-		u := math.Mod(t+.47*float64(i), 12)
+		u := s.partnerClock(t, i, .47, 12)
 		n := heldCel(u, sleepCels)
 		art := s.cel(i, sceneSheets[s.Kind][0], n)
 		y := 530.

@@ -80,10 +80,33 @@ func (p Placement) Drop(r, pet image.Rectangle, at image.Point) (float64, float6
 	return f, d
 }
 
+// Preserve the rider's point in the pendulum cycle across the switch
+// from one to two performers. The new board joins on its own delayed beat.
+func (s *Stage) JoinSwing(previous int, seconds float64) {
+	period := func(k int) float64 {
+		switch k {
+		case Swing:
+			return 2.4
+		case SwingStand, Hang:
+			return 2.7
+		}
+		return 0
+	}
+	from, to := period(previous), period(s.Kind)
+	if from == 0 || to == 0 || len(s.Cast) != 2 || seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return
+	}
+	offset := math.Mod(seconds, from) * to / from
+	s.swingPhase = &offset
+}
+
 // The impact is a one-shot, never replayed when a pinned scene loops.
 func (s *Stage) WindowFrame(t float64, pin, impact bool, width int) *image.RGBA {
 	if s.width == 0 && s.Kind == Bag && len(s.Cast) == 2 {
 		s.airTime = .65 * clamp(float64(width-W)/(6*H-W))
+	}
+	if s.swingPhase != nil {
+		return s.Frame(math.Mod(t+*s.swingPhase, s.Duration()))
 	}
 	elapsed := t
 	if impact {

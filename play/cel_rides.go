@@ -125,6 +125,21 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 		}
 		bar(c, coral, 14, 22, 10, W-22, 10)
 	}
+	if s.alternate {
+		// Independent boards. A small phase lead keeps both riders inside
+		// the frame even when the leading feet are fully extended.
+		for i := range s.Cast {
+			d := 1. - 2*float64(i)
+			pivot := point{432 - 149*d, base.y}
+			phase := 2*pi*t/period - float64(i)*.82
+			angle := .226 * math.Cos(phase)
+			at := pivot.add(point{length * math.Sin(angle), length * math.Cos(angle)})
+			seatBoard(c, at.x, at.y, 58)
+			n := swingDrawingAt(math.Cos(phase), d, -math.Sin(phase))
+			s.seatedCel(c, i, n, at.add(point{0, -1}), pivot, scale*.91, d)
+		}
+		return
+	}
 	phase := 2 * pi * t / period
 	a := amp * math.Cos(phase)
 	at := base.add(point{length * math.Sin(a), length * math.Cos(a)})
@@ -200,6 +215,15 @@ func bounceDrawing(t float64) (n int, rise, sag float64) {
 }
 func (s *Stage) celBounce(c *gg.Context, t float64) {
 	n, rise, sag := bounceDrawing(t)
+	var second int
+	var otherRise, otherSag float64
+	if s.alternate {
+		second, otherRise, otherSag = bounceDrawing(max(0, t-.61))
+		if t < .61 {
+			second, otherSag = 0, 0
+		}
+		sag = max(sag, otherSag)
+	}
 	oval(c, "#405B78", 432, 435+17*sag, 240, 25+5*sag)
 	for _, d := range []float64{-1, 1} {
 		line(c, "#779AB1", 4, 432+d*215, 435, 432, 435+24*sag)
@@ -208,6 +232,10 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 		d, x := 1.-2*float64(i), 432.
 		if len(s.Cast) == 2 {
 			x -= 108 * d
+		}
+		n, rise := n, rise
+		if s.alternate && i == 1 {
+			n, rise = second, otherRise
 		}
 		floor := 438 + 18*sag
 		contact(c, point{x, floor}, 70-.2*rise, 10, 0, .4-.0018*rise)
@@ -218,6 +246,7 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 		w := float64(frame.Rect.Dx()) * height / float64(frame.Rect.Dy())
 		drawCel(c, frame, x+d*(.5-centre)*w, floor-rise, height, d)
 	}
+	rise = max(rise, otherRise)
 	if rise > 55 {
 		for _, d := range []float64{-1, 1} {
 			for j := 0; j < 3; j++ {
@@ -386,7 +415,10 @@ func (s *Stage) walkToSlide(c *gg.Context, i int, from, to, floor, progress floa
 
 func (s *Stage) celSlide(c *gg.Context, t float64) {
 	rideSet(c, false)
-	const interval = 4.97
+	interval := 4.97
+	if s.alternate {
+		interval = 3.28
+	}
 	for i := range s.Cast {
 		u := t - float64(i)*interval
 		switch {

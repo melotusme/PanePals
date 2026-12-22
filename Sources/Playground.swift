@@ -11,6 +11,37 @@ final class Playground: NSImageView {
   var currentActors: [Pet] { actors }
   private(set) var currentKind: Int?
   private var dock: DockTarget?
+  var currentDock: DockTarget? { dock }
+  private var soloTime = 0.0
+  private var soloFrame: (data: Data, width: Int, crop: Int)?
+
+  func hitSolo(at pointer: CGPoint, guest: CGRect) -> Bool {
+    guard !leaving, panel.isVisible, let frame = soloFrame else { return false }
+    let box = panel.frame
+    let width = dock?.rim.vertical == true ? 432 : frame.width
+    let scale = min(box.width / CGFloat(width), box.height / 576)
+    guard scale > 0 else { return false }
+    // Sample around the grabbed point and the middle of the moving pet.
+    // A long transparent stretch of a sports court must not invite a drop.
+    for center in [pointer, CGPoint(x: guest.midX, y: guest.midY)] {
+      for dx in -2...2 {
+        for dy in -2...2 {
+          let x = Int(
+            floor(
+              (center.x + CGFloat(dx) * guest.width * 0.10 - box.midX) / scale + CGFloat(width) / 2)
+          )
+          let y = Int(
+            floor((box.midY - center.y + CGFloat(dy) * guest.height * 0.10) / scale + 288))
+          if (0..<width).contains(x), (0..<576).contains(y),
+            frame.data[4 * (y * frame.width + frame.crop + x) + 3] >= 48
+          {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
   private var leaving = false
   private var automated = false
   private var nextFollow = 0.0
@@ -162,6 +193,7 @@ final class Playground: NSImageView {
     if let origin = startDrag, let pet = actors.first, dock != nil {
       let pos = NSEvent.mouseLocation
       if hypot(pos.x - origin.x, pos.y - origin.y) > 6 {
+        if controller.director.join(pet, at: pos) { return }
         stop()
         pet.panel.setFrameOrigin(
           NSPoint(x: pos.x - pet.panel.frame.width / 2, y: pos.y - pet.panel.frame.height / 2))
@@ -183,6 +215,7 @@ final class Playground: NSImageView {
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
     currentKind = nil
+    soloFrame = nil
     startDrag = nil
     dock = nil
     leaving = false
@@ -201,13 +234,14 @@ final class Playground: NSImageView {
     let team = Array(selected.prefix(2))
     if renderer != nil { menu.addItem(Item("结束游乐场") { self.stop() }) }
     guard !team.isEmpty else { return }
+    let soloLabels = ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"]
     let labels =
       team.count == 2
       ? [
         "一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫", "双人太极",
         "双人八极拳",
       ]
-      : ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"]
+      : soloLabels
     controller.director.add(menu, team)
     let games = NSMenu()
     let entry = NSMenuItem(
@@ -217,7 +251,30 @@ final class Playground: NSImageView {
     for (n, label) in labels.enumerated() where n != 6 {
       games.addItem(Item(label) { self.play(n, team) })
     }
+    if selected.count == 2 {
+      let solo = menu.group("自己先玩 · 拖搭档加入")
+      for (kind, title) in soloLabels.enumerated() where kind != 6 {
+        solo.addItem(Item(title) { self.play(kind, [team[0]], loop: true) })
+      }
+      for (kind, title) in zip(Rim.sports, Rim.sportNames) {
+        solo.addItem(
+          Item(title) {
+            let edge = DockTarget.find(team[0], rims: [.sport(kind)], pin: true)
+            self.play(kind, [team[0]], target: edge, loop: true)
+          })
+      }
+    }
     if team.count == 2 {
+      let extras = games.group("更多双人动作")
+      for option in Duet.extras where option.code < 110 || (118...120).contains(option.code) {
+        extras.addItem(
+          Item(option.title) {
+            let base = Duet.base(option.code)
+            let edge =
+              Rim.sports.contains(base) ? DockTarget.find(team[0], rims: [.sport(base)]) : nil
+            self.play(option.code, team, target: edge)
+          })
+      }
       let pair = team.sorted { $0.index < $1.index }
       for orca in [false, true] {
         exports.addItem(
@@ -249,7 +306,8 @@ final class Playground: NSImageView {
     }
     do { try p.run() } catch { alert("无法导出组合", error.localizedDescription) }
   }
-  static func readFrame(from source: FileHandle, width: Int, height: Int = 576) -> (Data, CGImage)? {
+  static func readFrame(from source: FileHandle, width: Int, height: Int = 576) -> (Data, CGImage)?
+  {
     let length = width * height * 4
     var bytes = Data()
     while bytes.count < length {
@@ -268,11 +326,17 @@ final class Playground: NSImageView {
     else { return nil }
     return (bytes, cg)
   }
-  func play(_ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false) {
+  func play(
+    _ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false,
+    loop: Bool = false,
+    joining: Bool = false, keepStage: Bool = false
+  ) {
     startDrag = nil
+    let base = Duet.base(kind)
+    soloFrame = nil
     let previous = panel.frame
     let continuing = (15...17).contains(kind) && playing
-    if continuing {
+    if continuing || keepStage {
       if let p = renderer, p.isRunning { p.terminate() }
       renderer = nil
     } else {
@@ -287,7 +351,10 @@ final class Playground: NSImageView {
     let pipe = Pipe()
     p.executableURL = Self.helper
     p.arguments =
-      [target?.impact == true ? "snap" : (target?.pinned == true ? "pin" : "play"), String(kind)]
+      [
+        target?.impact == true && !joining
+          ? "snap" : (loop || target?.pinned == true ? "pin" : "play"), String(kind),
+      ]
       + team.compactMap { packs[$0.index].dir?.path }
     let input = target?.rim.court == true ? Pipe() : nil
     if let input {
@@ -296,6 +363,11 @@ final class Playground: NSImageView {
       p.environment = ProcessInfo.processInfo.environment.merging(["PANEPALS_COURT": "1"]) {
         _, new in new
       }
+    }
+    if keepStage, let currentKind, [0, 14, 24].contains(currentKind) {
+      var environment = ProcessInfo.processInfo.environment
+      environment["PANEPALS_JOIN_SWING"] = "\(currentKind) \(soloTime)"
+      p.environment = environment
     }
     p.standardOutput = pipe
     do { try p.run() } catch {
@@ -326,8 +398,11 @@ final class Playground: NSImageView {
       let x = max(screen.minX, min(screen.maxX - w, previous.midX - w / 2))
       panel.setFrame(NSRect(x: x, y: previous.minY, width: w, height: w / 1.5), display: false)
     }
-    sport = Rim.sports.contains(kind)
-    if !leaving && target == nil && (team.count > 1 || sport) { positionFree(in: bounds) }
+    sport = Rim.sports.contains(base)
+    if keepStage && target == nil { panel.setFrame(previous, display: false) }
+    if !leaving && !joining && target == nil && (team.count > 1 || sport) {
+      positionFree(in: bounds)
+    }
     panel.level = first.panel.level
     panel.alphaValue = first.panel.alphaValue
     panel.ignoresMouseEvents =
@@ -366,15 +441,25 @@ final class Playground: NSImageView {
           let display =
             target?.rim.vertical == true
             ? (cg.cropping(
-              to: CGRect(x: kind == 10 || kind == 22 ? 432 : 0, y: 0, width: 432, height: 576))
+              to: CGRect(x: base == 10 || base == 22 ? 432 : 0, y: 0, width: 432, height: 576))
               ?? cg)
             : cg
-          self.updateHitTesting(bytes, width: width, crop: kind == 10 || kind == 22 ? 432 : 0)
+          let crop = base == 10 || base == 22 ? 432 : 0
+          if team.count == 1 && !self.leaving {
+            self.soloFrame = (bytes, width, crop)
+            self.soloTime = max(0, Double(count) / 30 - (target?.impact == true ? 0.09 : 0))
+          }
+          self.updateHitTesting(bytes, width: width, crop: crop)
           self.image = NSImage(
             cgImage: display, size: NSSize(width: display.width, height: display.height))
           if count == 0 {
             for pet in team { pet.panel.orderOut(nil) }
             self.panel.orderFrontRegardless()
+            if team.count == 1 && !self.leaving {
+              for pet in controller.pets where pet.visible && pet !== first {
+                pet.panel.orderFrontRegardless()
+              }
+            }
           }
           return true
         }

@@ -240,7 +240,7 @@ func schedule() {
 func startGame(actors []*pet, k int, auto bool) {
 	var a *target
 	for _, sport := range sports {
-		if sport.Kind == k {
+		if sport.Kind == play.BaseScene(k) {
 			a = findEdge(actors[0], []activity{sport}, nil, false)
 			break
 		}
@@ -380,7 +380,76 @@ var dragChoices []activity
 var candidate *target
 var ghost pet
 
+type meeting struct {
+	host   *pet
+	source int
+	box    image.Rectangle
+	duet   play.Duet
+}
+
+var invitation *meeting
+var turns = map[int]int{}
+
+func petBox(at, size pt) image.Rectangle {
+	return image.Rect(int(at.x), int(at.y), int(at.x+size.x), int(at.y+size.y))
+}
+
+func (p *pet) meet(cur pt) *meeting {
+	var host *pet
+	for _, other := range pets {
+		if other == nil || other == p || !other.shown {
+			continue
+		}
+		if host != nil {
+			return nil
+		}
+		host = other
+	}
+	if host == nil || !p.shown {
+		return nil
+	}
+	source := play.IdleMeeting
+	box := petBox(host.pos, pt{host.w, host.h})
+	var frame *image.RGBA
+	if current != nil && current.actors[0] == host {
+		if len(current.actors) != 1 || current.solo == nil {
+			return nil
+		}
+		source = current.scene.Kind
+		frame = current.solo
+		box = petBox(current.pos, current.size)
+	} else if host.nap {
+		source = play.NapTop
+	} else if host.jumpFrame > 0 {
+		source = play.Bounce
+	} else if host.last >= 18 && host.last <= 20 {
+		source = play.Hide
+	}
+	choices := play.Duets[source]
+	if len(choices) == 0 || !play.Meets(petBox(p.pos, pt{p.w, p.h}), box, image.Pt(int(cur.x), int(cur.y)), frame) {
+		return nil
+	}
+	return &meeting{host, source, box, choices[turns[source]]}
+}
+
+func (p *pet) join(m *meeting) {
+	var edge *target
+	if current != nil && current.actors[0] == m.host && current.edge != nil {
+		copy := *current.edge
+		copy.impact = false
+		edge = &copy
+	}
+	turns[m.source] = (turns[m.source] + 1) % len(play.Duets[m.source])
+	p.pos = original
+	p.step = 0
+	p.seq = nil
+	p.nap = false
+	p.last = 0
+	startShow([]*pet{m.host, p}, m.duet.Code, edge, false, true)
+}
+
 func hideHint() {
+	invitation = nil
 	candidate = nil
 	if ghost.hwnd != 0 {
 		u("ShowWindow", ghost.hwnd, 0)
@@ -388,7 +457,14 @@ func hideHint() {
 }
 
 func (p *pet) hint(cur pt) {
+	invitation = p.meet(cur)
+	if invitation != nil {
+		candidate = nil
+		p.pulse()
+		return
+	}
 	if options.SnapOff {
+		hideHint()
 		return
 	}
 	candidate = findEdge(p, dragChoices, &cur, true)
@@ -401,13 +477,17 @@ func (p *pet) hint(cur pt) {
 
 func (p *pet) pulse() {
 	a := candidate
-	if a == nil {
-		return
-	}
-	host, id := hostBox(a.hwnd)
-	b := a.Frame(host, monitor(a.hwnd).Work.box(), int(p.h), a.fraction)
-	if id != a.owner || b.Empty() {
-		hideHint()
+	var b image.Rectangle
+	if invitation != nil {
+		b = invitation.box
+	} else if a != nil {
+		host, id := hostBox(a.hwnd)
+		b = a.Frame(host, monitor(a.hwnd).Work.box(), int(p.h), a.fraction)
+		if id != a.owner || b.Empty() {
+			hideHint()
+			return
+		}
+	} else {
 		return
 	}
 	if ghost.hwnd == 0 {
@@ -426,39 +506,46 @@ func (p *pet) pulse() {
 	c.SetRGBA(.55, 1, .93, .55+.4*pulse)
 	c.SetLineWidth(3)
 	c.Stroke()
-	side := a.Side
-	if !a.Inside {
-		side ^= 1
+	if a != nil {
+		side := a.Side
+		if !a.Inside {
+			side ^= 1
+		}
+		x, y := float64(w), float64(h)
+		switch side {
+		case play.Left:
+			c.DrawLine(5, 10, 5, y-10)
+		case play.Right:
+			c.DrawLine(x-5, 10, x-5, y-10)
+		case play.Top:
+			c.DrawLine(10, 5, x-10, 5)
+		case play.Bottom:
+			c.DrawLine(10, y-5, x-10, y-5)
+		}
+		c.SetLineWidth(5 + 4*pulse)
+		c.SetRGBA(1, .85, .37, 1)
+		c.Stroke()
 	}
-	x, y := float64(w), float64(h)
-	switch side {
-	case play.Left:
-		c.DrawLine(5, 10, 5, y-10)
-	case play.Right:
-		c.DrawLine(x-5, 10, x-5, y-10)
-	case play.Top:
-		c.DrawLine(10, 5, x-10, 5)
-	case play.Bottom:
-		c.DrawLine(10, y-5, x-10, y-5)
-	}
-	c.SetLineWidth(5 + 4*pulse)
-	c.SetRGBA(1, .85, .37, 1)
-	c.Stroke()
 	ghost.paint(c.Image(), pt{int32(b.Min.X), int32(b.Min.Y)}, pt{int32(w), int32(h)}, false)
 	u("ShowWindow", ghost.hwnd, 4)
 }
 
 func drawHintText(dc uintptr, pixels []uint32, w, h int32) {
-	if candidate == nil {
+	if candidate == nil && invitation == nil {
 		return
 	}
 	label := "外侧"
-	if candidate.Inside {
-		label = "内侧"
-	}
 	top := int32(12)
-	if candidate.Side == play.Top && candidate.Inside || candidate.Side == play.Bottom && !candidate.Inside {
-		top = h - 54
+	if invitation != nil {
+		label = "松手一起玩\n" + invitation.duet.Title
+	} else {
+		if candidate.Inside {
+			label = "内侧"
+		}
+		label += " · 松手吸附\n" + candidate.label
+		if candidate.Side == play.Top && candidate.Inside || candidate.Side == play.Bottom && !candidate.Inside {
+			top = h - 54
+		}
 	}
 	r := rect{6, top, w - 6, top + 42}
 	u("FillRect", dc, ptr(&r), g("GetStockObject", 4))
@@ -466,7 +553,7 @@ func drawHintText(dc uintptr, pixels []uint32, w, h int32) {
 	g("SetTextColor", dc, 0xefffff)
 	font := g("CreateFontW", uintptr(min(17, (w-12)/7)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, str("Microsoft YaHei UI"))
 	old := g("SelectObject", dc, font)
-	u("DrawTextW", dc, str(label+" · 松手吸附\n"+candidate.label), ^uintptr(0), ptr(&r), 1)
+	u("DrawTextW", dc, str(label), ^uintptr(0), ptr(&r), 1)
 	g("SelectObject", dc, old)
 	g("DeleteObject", font)
 	for y := r.t; y < r.b; y++ {
@@ -523,6 +610,8 @@ func (s *show) leave() {
 		s.pos.x += (s.size.x - w) / 2
 		s.size.x = w
 	}
+	s.waitForPartner = false
+	s.solo = nil
 	s.scene = play.New(exitDeck.Draw(play.Fly, play.Garden+1), s.scene.Cast)
 	s.edge = nil
 	s.start = time.Now()
@@ -536,14 +625,16 @@ func transparent(p *pet, on bool) {
 }
 
 type show struct {
-	edge      *target
-	automated bool
-	actors    []*pet
-	scene     *play.Stage
-	start     time.Time
-	pos, size pt
-	bounds    image.Rectangle
-	adjusted  bool
+	solo           *image.RGBA
+	waitForPartner bool
+	edge           *target
+	automated      bool
+	actors         []*pet
+	scene          *play.Stage
+	start          time.Time
+	pos, size      pt
+	bounds         image.Rectangle
+	adjusted       bool
 }
 
 func (s *show) movable() bool {
@@ -585,6 +676,10 @@ func (p *pet) participants() []*pet {
 	return a
 }
 func begin(actors []*pet, kind int, edge *target, automated bool) {
+	startShow(actors, kind, edge, automated, false)
+}
+func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
+	previous := current
 	stopShow()
 	for _, actor := range actors {
 		actor.stopJump()
@@ -602,8 +697,22 @@ func begin(actors []*pet, kind int, edge *target, automated bool) {
 		u("ShowWindow", other.hwnd, 0)
 	}
 	current = &show{edge: edge, automated: automated, actors: actors, scene: play.New(kind, cast), start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
-	if edge == nil && (len(actors) == 2 || play.Sport(kind)) {
+	if joining && previous != nil && previous.actors[0] == p {
+		current.pos, current.size, current.bounds = previous.pos, previous.size, previous.bounds
+		age := time.Since(previous.start).Seconds()
+		if previous.edge != nil && previous.edge.impact {
+			age = max(0, age-.09)
+		}
+		current.scene.JoinSwing(previous.scene.Kind, age)
+	} else if !joining && edge == nil && (len(actors) == 2 || play.Sport(current.scene.Kind)) {
 		current.positionFree()
+	}
+	if len(actors) == 1 {
+		for _, other := range pets {
+			if other != p && other.shown {
+				u("SetWindowPos", other.hwnd, ^uintptr(0), 0, 0, 0, 0, 19)
+			}
+		}
 	}
 	if automated {
 		transparent(p, true)
@@ -617,7 +726,7 @@ func (s *show) render() {
 		stopShow()
 		return
 	}
-	pin := s.edge != nil && s.edge.pinned
+	pin := s.waitForPartner || s.edge != nil && s.edge.pinned
 	if !pin && t >= s.scene.Duration() {
 		s.leave()
 		return
@@ -629,6 +738,9 @@ func (s *show) render() {
 			left = play.W / 2
 		}
 		frame = frame.SubImage(image.Rect(left, 0, left+play.W/2, play.H)).(*image.RGBA)
+	}
+	if len(s.actors) == 1 {
+		s.solo = frame
 	}
 	s.actors[0].paint(frame, s.pos, s.size, false)
 }
@@ -911,6 +1023,33 @@ func (p *pet) menu() {
 			add(games, uintptr(20+i), v, false)
 		}
 	}
+	if len(actors) == 2 {
+		visible := 0
+		for _, other := range pets {
+			if other.shown {
+				visible++
+			}
+		}
+		var solo uintptr
+		if visible == 2 {
+			solo = group(m, "自己先玩 · 拖搭档加入")
+		}
+		extras := group(games, "更多双人动作")
+		for _, greeting := range play.Duets[play.IdleMeeting][:2] {
+			add(extras, uintptr(2000+greeting.Code), greeting.Title, false)
+		}
+		for k, title := range []string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "丢沙包", "花园躲猫猫", "太极拳", "八极拳", "打羽毛球", "踢毽子", "踢足球"} {
+			if k >= play.PeekLeft {
+				k = play.Badminton + k - play.PeekLeft
+			}
+			if solo != 0 {
+				add(solo, uintptr(1000+k), title, false)
+			}
+			cut := play.Duets[k][0]
+			add(extras, uintptr(2000+cut.Code), cut.Title, false)
+		}
+
+	}
 	positions := group(m, "互动位置")
 	for i, name := range []string{"顶部", "中部", "底部"} {
 		height := options.Position.Height
@@ -972,6 +1111,21 @@ func (p *pet) menu() {
 }
 
 func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
+	if cmd >= 1000 && cmd < 1000+play.SceneCount {
+		k := int(cmd) - 1000
+		startGame(actors[:1], k, false)
+		if current != nil {
+			current.waitForPartner = true
+			if current.edge != nil {
+				current.edge.pinned = true
+			}
+		}
+		return
+	}
+	if cmd >= 2000 && play.ValidScene(int(cmd)-2000) {
+		startGame(actors, int(cmd)-2000, false)
+		return
+	}
 	if cmd >= 80 && cmd < 80+uintptr(len(edges)) {
 		if a := findEdge(p, edges[cmd-80:cmd-79], nil, true); a != nil {
 			begin(actors, a.Kind, a, false)
@@ -1056,7 +1210,7 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 }
 
 var active *pet
-var anchor, base pt
+var anchor, base, original pt
 var moved bool
 
 func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
@@ -1086,21 +1240,16 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		case 0x201:
 			schedule()
-			if current != nil {
-				if current.actors[0] == p {
-					if current.edge == nil && !current.movable() {
-						current.leave()
-						return 0
-					}
-				} else {
-					stopShow()
-				}
+			if current != nil && current.actors[0] == p && current.edge == nil && !current.movable() {
+				current.leave()
+				return 0
 			}
 			active = p
+			original = p.pos
 			dragChoices = append([]activity{}, edges...)
 			rand.Shuffle(len(dragChoices), func(i, j int) { dragChoices[i], dragChoices[j] = dragChoices[j], dragChoices[i] })
 			base = p.pos
-			if current != nil && current.movable() {
+			if current != nil && current.actors[0] == p && current.movable() {
 				base = current.pos
 			}
 			moved = false
@@ -1113,12 +1262,12 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 				u("GetCursorPos", ptr(&cur))
 				dx, dy := cur.x-anchor.x, cur.y-anchor.y
 				if moved || dx*dx+dy*dy > 12 {
-					if current != nil && current.movable() {
+					if current != nil && current.actors[0] == p && current.movable() {
 						moved = true
 						current.dragTo(pt{base.x + dx, base.y + dy})
 						return 0
 					}
-					if current != nil {
+					if current != nil && current.actors[0] == p {
 						stopShow()
 						base = pt{anchor.x - p.w/2, anchor.y - p.h/2}
 					}
@@ -1138,9 +1287,16 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		case 0x202:
 			if active == p {
-				if current != nil && current.movable() && moved {
+				if current != nil && current.actors[0] == p && current.movable() && moved {
 					current.releaseDrag()
 					return 0
+				}
+				var match *meeting
+				if moved {
+					var cur pt
+					u("GetCursorPos", ptr(&cur))
+					p.hint(cur)
+					match = invitation
 				}
 				link := candidate
 				hideHint()
@@ -1149,7 +1305,11 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					u("SetTimer", p.hwnd, 1, 140, 0)
 				}
 				u("ReleaseCapture")
-				if current != nil {
+				if match != nil {
+					p.join(match)
+					return 0
+				}
+				if current != nil && current.actors[0] == p {
 					current.leave()
 					return 0
 				}
@@ -1173,7 +1333,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x215:
-			if active == p && current != nil && current.movable() {
+			if active == p && current != nil && current.actors[0] == p && current.movable() {
 				active = nil
 				if moved {
 					savePlay()

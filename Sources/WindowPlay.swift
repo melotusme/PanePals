@@ -181,6 +181,7 @@ final class SnapHint: NSView {
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
   var rim: Rim?
+  var invitation: String?
   var timer: Timer?
   init() {
     super.init(frame: .zero)
@@ -200,6 +201,15 @@ final class SnapHint: NSView {
       return
     }
     rim = target.rim
+    invitation = nil
+    present(rect)
+  }
+  func invite(_ match: Encounter) {
+    rim = nil
+    invitation = "松手 · " + match.duet.title
+    present(match.box)
+  }
+  private func present(_ rect: CGRect) {
     panel.setFrame(rect, display: false)
     if timer == nil {
       let t = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
@@ -216,16 +226,17 @@ final class SnapHint: NSView {
     timer = nil
     panel.orderOut(nil)
     rim = nil
+    invitation = nil
   }
   override func draw(_ dirtyRect: NSRect) {
-    guard let rim else { return }
+    guard rim != nil || invitation != nil else { return }
     NSColor.clear.setFill()
     bounds.fill(using: .copy)
     let pulse =
       NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       ? 0.5 : (1 + sin(ProcessInfo.processInfo.systemUptime * 8)) / 2
     let accent =
-      rim.inside
+      (rim?.inside ?? true)
       ? NSColor(srgbRed: 0.13, green: 0.92, blue: 0.78, alpha: 1)
       : NSColor(srgbRed: 1, green: 0.73, blue: 0.26, alpha: 1)
     let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 15, yRadius: 15)
@@ -234,24 +245,27 @@ final class SnapHint: NSView {
     accent.withAlphaComponent(0.8).setStroke()
     outline.lineWidth = 2
     outline.stroke()
-    let rail: NSRect
-    if rim.vertical {
-      rail = NSRect(
-        x: (rim.side == .left) == rim.inside ? 0 : bounds.width - 6, y: 12, width: 6,
-        height: bounds.height - 24)
-    } else {
-      rail = NSRect(
-        x: 12, y: (rim.side == .bottom) == rim.inside ? 0 : bounds.height - 6,
-        width: bounds.width - 24, height: 6)
+    if let rim {
+      let rail: NSRect
+      if rim.vertical {
+        rail = NSRect(
+          x: (rim.side == .left) == rim.inside ? 0 : bounds.width - 6, y: 12, width: 6,
+          height: bounds.height - 24)
+      } else {
+        rail = NSRect(
+          x: 12, y: (rim.side == .bottom) == rim.inside ? 0 : bounds.height - 6,
+          width: bounds.width - 24, height: 6)
+      }
+      accent.setFill()
+      NSBezierPath(roundedRect: rail, xRadius: 3, yRadius: 3).fill()
+      let r = 4 + 2 * pulse
+      NSColor.white.setFill()
+      NSBezierPath(ovalIn: NSRect(x: rail.midX - r, y: rail.midY - r, width: r * 2, height: r * 2))
+        .fill()
     }
-    accent.setFill()
-    NSBezierPath(roundedRect: rail, xRadius: 3, yRadius: 3).fill()
-    let r = 4 + 2 * pulse
-    NSColor.white.setFill()
-    NSBezierPath(ovalIn: NSRect(x: rail.midX - r, y: rail.midY - r, width: r * 2, height: r * 2))
-      .fill()
-    let label = (rim.inside ? "内侧 · " : "外侧 · ") + rim.label
-    let font = NSFont.systemFont(ofSize: min(13, (bounds.width - 12) / 7.6), weight: .semibold)
+    let label = invitation ?? ((rim?.inside == true ? "内侧 · " : "外侧 · ") + (rim?.label ?? ""))
+    let font = NSFont.systemFont(
+      ofSize: min(13, (bounds.width - 12) / CGFloat(label.count)), weight: .semibold)
     let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
     let text = label.size(withAttributes: attrs)
     let pill = NSRect(
@@ -294,7 +308,10 @@ final class Director {
     schedule()
     let visible = controller.pets.filter { $0.visible }
     guard !visible.isEmpty,
-      visible.allSatisfy({ !$0.nap && !$0.gesture.active && $0.drag == nil && $0.dailyMotion == nil && $0.queue.count <= 2 }),
+      visible.allSatisfy({
+        !$0.nap && !$0.gesture.active && $0.drag == nil && $0.dailyMotion == nil
+          && $0.queue.count <= 2
+      }),
       !controller.alerts.showing
     else { return }
     let actors = Array(visible.shuffled().prefix(2))
@@ -327,20 +344,54 @@ final class Director {
   private lazy var hint = SnapHint()
   private var order = [Rim]()
   private var candidate: DockTarget?
+  private var invitations = Invitations()
+
+  func join(_ guest: Pet, at point: NSPoint) -> Bool {
+    // Recheck the live geometry on mouse-up. A moved or closed host
+    // must never accept a stale invitation.
+    guard let match = Encounter.find(guest, at: point, in: invitations) else { return false }
+    cancel()
+    let host = match.host
+    let stage = controller.playground
+    let continuing = stage.contains(host)
+    if !stage.contains(guest) {
+      guest.panel.orderOut(nil)
+      guest.panel.setFrameOrigin(guest.start)
+      guest.image = guest.frames[0]
+    }
+    host.gesture.cancel(host)
+    stage.play(
+      match.duet.code, [host, guest], target: match.dock, joining: true,
+      keepStage: continuing)
+    if stage.playing {
+      invitations.accept(match.source)
+    } else if guest.visible {
+      guest.panel.orderFrontRegardless()
+    }
+    return true
+  }
   func preview(_ pet: Pet, at point: NSPoint) {
-    guard snap else { return }
+    if let match = Encounter.find(pet, at: point, in: invitations) {
+      candidate = nil
+      hint.invite(match)
+      return
+    }
+    guard snap else {
+      hint.hide()
+      return
+    }
     if order.isEmpty { order = Rim.all.shuffled() }
     candidate = DockTarget.find(pet, rims: order, drop: point, pin: true)
     hint.show(candidate, pet)
   }
   func cancel() {
-    if !order.isEmpty { hint.hide() }
+    hint.hide()
     order = []
     candidate = nil
   }
   func dropped(_ pet: Pet, at point: NSPoint) {
     schedule()
-    if order.isEmpty { preview(pet, at: point) }
+    preview(pet, at: point)
     let selected = candidate
     cancel()
     if snap, let target = selected {

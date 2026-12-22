@@ -160,6 +160,19 @@ func (s *Stage) beachResult(c *gg.Context, i, n int, u, t, foot, d float64) {
 
 func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 	if s.Kind == Kite {
+		if s.alternate {
+			for i := range s.Cast {
+				// Mirror the entire second line, including its hand and reel.
+				c.Push()
+				c.Translate(float64(i)*W, 184)
+				c.Scale(.63*(1-2*float64(i)), .63)
+				pilot := *s
+				pilot.Cast = s.Cast[i : i+1]
+				pilot.celKite(c, t+float64(i)*1.25)
+				c.Pop()
+			}
+			return
+		}
 		s.celKite(c, t)
 		return
 	}
@@ -167,15 +180,23 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 	if len(s.Cast) == 1 {
 		center = 513
 	}
+	// Advance the second shovel by one beat for a shared pour. The
+	// grains and excavation use the same clock as the matching drawing.
+	local := func(i int) float64 {
+		if s.alternate && i == 1 {
+			return t + scoopPeriod
+		}
+		return t
+	}
 	var cuts, deposits [2]float64
 	reset := 1 - ease((t-7.83)/.65)
 	for k := 0; k < 6; k++ {
 		i := k % len(s.Cast)
-		cuts[i] += sandCut(t-float64(k)*scoopPeriod) * reset
-		deposits[i] += sandSettled(t, k) * reset
+		cuts[i] += sandCut(local(i)-float64(k)*scoopPeriod) * reset
+		deposits[i] += sandSettled(local(i), k) * reset
 	}
 	for i := range s.Cast {
-		elapsed := t - float64(i)*scoopPeriod
+		elapsed := local(i) - float64(i)*scoopPeriod
 		u := 0.
 		if elapsed >= 0 && t < 6*scoopPeriod {
 			u = math.Mod(elapsed, scoopPeriod*float64(len(s.Cast)))
@@ -231,6 +252,7 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 		sandHeap(c, center, 495, 48+8*filled, 9+13*filled)
 	}
 	for k := 0; k < 6; k++ {
+		t := local(k % len(s.Cast))
 		if t >= float64(k)*scoopPeriod+scoopRelease && t <= sandLanding(k, 1) {
 			s.celPour(c, center, k, t)
 		}
@@ -323,6 +345,9 @@ func (s *Stage) celKite(c *gg.Context, t float64) {
 	pull := ease((t-.76)/.81) * ease((7.24-t)/.81)
 	roll := .22 + .19*math.Sin(3*wind-.65) + .35*(1-pull)
 	anchor := point{619, 338}
+	if s.alternate {
+		anchor.x = 507
+	}
 	var partner beachDrawing
 	if len(s.Cast) == 2 {
 		partner = standOnMeadow(s.cel(1, "kitehelp", h), 536)
@@ -332,6 +357,9 @@ func (s *Stage) celKite(c *gg.Context, t float64) {
 	}
 	held := anchor.add(point{0, -94}.turn(roll))
 	free := point{698 + 26*math.Sin(2*wind) + 11*math.Sin(5*wind), 110 + 17*math.Sin(3*wind) + 22*beat(t, 2.54, 3.35, 4.07)}
+	if s.alternate {
+		free.x -= 182
+	}
 	sail := held.to(free, pull)
 	// A slack line hangs below the helper at hand-off. Only the taut
 	// segment is visible high against the flying sail.

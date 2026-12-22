@@ -18,12 +18,13 @@ import (
 var celKeys = [...]string{
 	"swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "kite", "kitehelp",
 	"tai-a", "tai-b", "baji", "baji-b", "fly", "scoot", "garden", "hide", "peek", "sleep",
-	"throw", "catch", "badminton", "overhead", "feather", "football", "outer", "hammock", "windup", "tai-c", "tai-d", "castle", "treasure",
+	"throw", "catch", "badminton", "overhead", "feather", "football", "outer", "hammock", "windup", "tai-c", "tai-d", "castle", "treasure", "greet", "boop",
 }
 
 const firstCel = FormB + 12
 
 var sceneSheets = [SceneCount][]string{
+	HighFive: {"greet"}, Boop: {"boop"},
 	Swing: {"swing", "push"}, Slide: {"climb", "slide", "ridewalk"}, Bounce: {"jump"},
 	Dig: {"sand"}, Castle: {"sand", "castle"}, Treasure: {"sand", "treasure"}, Kite: {"kite", "kitehelp"},
 	Bag: {"throw", "catch", "windup"}, Hide: {"hide"}, Taiji: {"tai-a", "tai-b", "tai-c", "tai-d"}, Baji: {"baji", "baji-b"},
@@ -155,6 +156,7 @@ func drawCel(c *gg.Context, im image.Image, x, y, height, d float64) {
 // Never synthesize a body from the artwork of an unfamiliar character.
 // Cache per stage, leaving the shared pack and the daily slots untouched.
 var basicCels = map[string][8]int{
+	"greet": {9, 10, 15, 3, 16, 4, 8, 2}, "boop": {9, 10, 11, 12, 2, 17, 15, 8},
 	"ridewalk": {9, 10, 11, 12, 13, 14, 9, 10}, "climb": {9, 10, 11, 12, 13, 14, 10, 11}, "slide": {16, 15, 0, 2, 3, 4, 2, 0},
 	"swing": {0, 2, 3, 4, 2, 8, 1, 0}, "push": {9, 10, 11, 16, 16, 14, 13, 10}, "jump": {15, 16, 17, 16, 17, 16, 15, 16},
 	"castle": {0, 21, 22, 0, 3, 4, 2, 0}, "treasure": {21, 22, 0, 2, 3, 4, 2, 0}, "sand": {0, 21, 22, 21, 22, 3, 4, 0}, "kite": {9, 10, 11, 12, 13, 14, 16, 9}, "kitehelp": {16, 17, 16, 4, 16, 17, 16, 16},

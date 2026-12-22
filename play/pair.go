@@ -39,7 +39,7 @@ func LoadScene(dir string, kind int) (set Frames, err error) {
 			return set, e
 		}
 	}
-	set.loadExtras(dir, kind)
+	set.loadExtras(dir, BaseScene(kind))
 	return set, nil
 }
 
