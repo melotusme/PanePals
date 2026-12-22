@@ -11,7 +11,7 @@ import (
 // measured in the drawing, so a change of posture doesn't move a contact.
 func (s *Stage) celRides(_ *image.RGBA, c *gg.Context, t float64) {
 	switch s.Kind {
-	case Swing, Hang, SwingStand:
+	case Swing, Hang, SwingStand, PushHang, PushStand:
 		s.celSwing(c, t)
 	case Bounce:
 		s.celBounce(c, t)
@@ -109,16 +109,47 @@ func pushCelAt(turn float64) int {
 	}
 }
 
+// Pin the extended palm to the rounded end of the board. Registration
+// uses the hand band, excluding the ponytail, forehead and bent knee.
+// Feet stay on the ground through the catch, crouch and release.
+type pushPlacement struct{ x, z float64 }
+
+func pushAt(im *image.RGBA, n int, turn, edge float64) pushPlacement {
+	w, h := im.Rect.Dx(), im.Rect.Dy()
+	height := [...]float64{210, 207, 202, 192, 190, 183, 195, 206}[n]
+	if n == 4 && float64(w)/float64(h) > .53 {
+		height = 212
+	}
+	z := min(height/float64(h), 188./float64(w))
+	reach := 0
+	for y := h * 36 / 100; y < h*59/100; y++ {
+		for x := w - 1; x >= reach; x-- {
+			if im.Pix[y*im.Stride+4*x+3] >= 128 {
+				reach = x + 1
+				break
+			}
+		}
+	}
+	rest := 133 - z*celSoleOffset(im)
+	touch := edge - 6 - z*(float64(reach)-float64(w)*.5)
+	weight := ease((turn+.36)/.19) * ease((.38-turn)/.19)
+	return pushPlacement{rest + (touch-rest)*weight, z}
+}
+
 func (s *Stage) celSwing(c *gg.Context, t float64) {
-	stand := s.Kind == Swing
+	push := s.Kind == Swing || s.Kind == PushHang || s.Kind == PushStand
 	pair := len(s.Cast) > 1
 	base, length, period, amp, scale := point{432, 10}, 421., 2.7, .45, .78
-	if stand {
+	if s.Kind == Swing {
 		base, length, period, amp, scale = point{422, 62}, 392, 2.4, .418, .87
+	} else if push {
+		// The two edge sets keep their own fixtures and period. Place the
+		// rear turnaround at the same height as the playground board.
+		base, length, amp, scale = point{445, 10}, 449, .418, .87
 	} else if pair {
 		amp = .34
 	}
-	if s.Kind == SwingStand {
+	if s.Kind == SwingStand || s.Kind == PushStand {
 		for _, x := range []float64{22, W - 22} {
 			bar(c, teal, 13, x, 12, x, H-9)
 			bar(c, foam, 12, x-11, H-9, x+11, H-9)
@@ -144,35 +175,24 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 	a := amp * math.Cos(phase)
 	at := base.add(point{length * math.Sin(a), length * math.Cos(a)})
 	half := 62.
-	if pair && !stand {
+	if pair && !push {
 		half = 175
 	}
 	seatBoard(c, at.x, at.y, half)
-	if stand && pair {
-		// A vertical padded handle accommodates both the reaching and
-		// the lower, crouched catch. The helper stays on the ground.
-		x := at.x - 82
-		bar(c, teal, 7, at.x-54, at.y, x, at.y-9)
-		bar(c, coral, 12, x, at.y-41, x, at.y+2)
+	if push && pair {
 		turn := math.Mod(t, period) - period/2
 		n := pushCelAt(turn)
-		h := [...]float64{278, 275, 275, 266, 256, 270, 270, 279}[n] * .79
 		im := s.cel(1, "push", n)
-		w := h * float64(im.Rect.Dx()) / float64(im.Rect.Dy())
-		left := 65.
-		if n >= 2 && n <= 6 {
-			// Approach, contact at the reversal, then follow through.
-			left = max(46., min(94., x-w+12))
-		}
-		shade(c, 129, 526, 64)
-		drawCel(c, im, left+w/2, 525, h, 1)
+		placement := pushAt(im, n, turn, at.x-half)
+		shade(c, placement.x+placement.z*celSoleOffset(im), 526, 63)
+		drawCel(c, im, placement.x, 525, placement.z*float64(im.Rect.Dy()), 1)
 	}
 	for i := range s.Cast {
-		if stand && i > 0 {
+		if push && i > 0 {
 			break
 		}
 		d, off := 1.-2*float64(i), 0.
-		if !stand && pair {
+		if !push && pair {
 			off = -112 * d
 		}
 		n := swingDrawingAt(math.Cos(phase), d, -math.Sin(phase))

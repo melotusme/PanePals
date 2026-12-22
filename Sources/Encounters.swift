@@ -25,11 +25,15 @@ struct Invitations {
   private var next = [Int: Int]()
   func peek(_ source: Int) -> Duet? {
     guard let choices = Duet.choices[source], !choices.isEmpty else { return nil }
-    return choices[next[source, default: 0]]
+    return choices[next[source, default: 0] % choices.count]
+  }
+  func swapped(_ source: Int) -> Bool {
+    guard let choices = Duet.choices[source], !choices.isEmpty else { return false }
+    return next[source, default: 0] >= choices.count
   }
   mutating func accept(_ source: Int) {
     guard let choices = Duet.choices[source], !choices.isEmpty else { return }
-    next[source] = (next[source, default: 0] + 1) % choices.count
+    next[source] = (next[source, default: 0] + 1) % (2 * choices.count)
   }
 }
 
@@ -37,6 +41,7 @@ struct Encounter {
   let host: Pet
   let source: Int
   let box: CGRect
+  let swapped: Bool
   let duet: Duet
   let dock: DockTarget?
 
@@ -72,7 +77,9 @@ struct Encounter {
       }
     }
     guard let duet = invitations.peek(source) else { return nil }
-    return Encounter(host: host, source: source, box: box, duet: duet, dock: dock)
+    return Encounter(
+      host: host, source: source, box: box, swapped: invitations.swapped(source), duet: duet,
+      dock: dock)
   }
 }
 
@@ -83,14 +90,17 @@ func verifyEncounters() {
   precondition(Encounter.overlaps(host, host, at: .zero))
   precondition(Encounter.overlaps(side, host, at: CGPoint(x: host.midX, y: host.midY)))
   var turns = Invitations()
-  for k in [Duet.idle] + Array(0...14) + Array(18...24) {
+  for k in [Duet.idle] + Array(0...14) + Array(18...24) + Array(27...30) {
     let choices = Duet.choices[k]!
     precondition(choices.count >= 2)
-    for choice in choices {
-      precondition(turns.peek(k)?.code == choice.code && turns.peek(k)?.code == choice.code)
-      turns.accept(k)
+    for reverse in [false, true] {
+      for choice in choices {
+        precondition(turns.swapped(k) == reverse)
+        precondition(turns.peek(k)?.code == choice.code && turns.peek(k)?.code == choice.code)
+        turns.accept(k)
+      }
     }
-    precondition(turns.peek(k)?.code == choices[0].code)
+    precondition(!turns.swapped(k) && turns.peek(k)?.code == choices[0].code)
   }
   precondition(turns.peek(15) == nil)
 }

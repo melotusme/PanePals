@@ -41,6 +41,22 @@ final class Pet: NSImageView {
   let panel = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
+  var light: CGFloat = 0 {
+    didSet { if oldValue != light { needsDisplay = true } }
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    guard light > 0, let ctx = NSGraphicsContext.current?.cgContext else {
+      super.draw(dirtyRect)
+      return
+    }
+    // Isolate the image from the window backing store. Source-atop keeps
+    // antialiased edges, zero-alpha margins and holes exactly as drawn.
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    super.draw(dirtyRect)
+    NSColor(white: 1, alpha: light).setFill()
+    bounds.fill(using: .sourceAtop)
+    ctx.endTransparencyLayer()
+  }
   let frames: [NSImage]
   var drag: NSPoint?, start = NSPoint.zero
   var moved = false, nap = false
@@ -144,7 +160,8 @@ final class Pet: NSImageView {
         let delta = frame.height * (pose.distance - last.distance)
         if frame.maxX + delta > work.maxX { direction = -1 }
         if frame.minX - delta < work.minX { direction = 1 }
-        let x = min(work.maxX - frame.width, max(work.minX, frame.minX + CGFloat(direction) * delta))
+        let x = min(
+          work.maxX - frame.width, max(work.minX, frame.minX + CGFloat(direction) * delta))
         panel.setFrameOrigin(NSPoint(x: x, y: frame.minY))
       }
       image = pose.image(frames, facing: motion == .walk ? direction : 1, jump: packs[index].jump)

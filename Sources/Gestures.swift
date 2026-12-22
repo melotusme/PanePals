@@ -23,7 +23,7 @@ enum PetMode: CaseIterable {
   }
   var guide: String {
     switch self {
-    case .normal: return "普通　向点击侧走 · 跳跃 · 跟手移动"
+    case .normal: return "普通　向点击侧走，随机回应 · 跳跃 · 跟手移动"
     case .shift: return "⇧ Shift　大步走 · 高跳 · 锁定横向或纵向"
     case .control: return "⌃ Control　挥手 · 画画 · 左右拖动切换姿势"
     case .option: return "⌥ Option　显隐会话 · 展开会话 · 精细移动"
@@ -48,6 +48,7 @@ final class PetGesture {
     let duration: Double
     let dx, height: CGFloat
     let steps: Int
+    let reaction: TapReaction?
   }
 
   static func addGuide(_ menu: NSMenu) {
@@ -162,7 +163,11 @@ final class PetGesture {
       return
     }
     let double = event.clickCount > 1
-    let facing: CGFloat = NSEvent.mouseLocation.x < pet.panel.frame.midX ? -1 : 1
+    let point = NSEvent.mouseLocation
+    let box = pet.panel.frame
+    let dx = (point.x - box.midX) / box.width
+    let dy = (point.y - box.midY) / box.height
+    let facing: CGFloat = dx < 0 ? -1 : 1
     if mode == .option {
       pet.image = pet.frames[0]
       if double {
@@ -187,11 +192,17 @@ final class PetGesture {
         actor.performAction(5)
         continue
       }
-      actor.gesture.launch(actor, jump: double, large: mode == .shift, facing: facing)
+      let extra =
+        mode == .normal && !double && Bool.random()
+        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      let reaction = extra ? TapReaction.pick(dx, dy, variant: Int.random(in: 0...1)) : nil
+      actor.gesture.launch(
+        actor, jump: double, large: mode == .shift, facing: facing, reaction: reaction)
     }
   }
 
-  private func launch(_ pet: Pet, jump: Bool, large: Bool, facing: CGFloat) {
+  private func launch(_ pet: Pet, jump: Bool, large: Bool, facing: CGFloat, reaction: TapReaction?)
+  {
     let f = pet.panel.frame
     let b = pet.boundsOnScreen
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -206,7 +217,8 @@ final class PetGesture {
     motion = Motion(
       start: f.origin, time: ProcessInfo.processInfo.systemUptime,
       duration: jump ? DailyMotion.jump.duration : (large ? 0.86 : 0.56),
-      dx: jump ? 0 : dx, height: jump ? rise : 0, steps: jump ? 0 : (large ? 12 : 6))
+      dx: jump ? 0 : dx, height: jump ? rise : 0, steps: jump ? 0 : (large ? 12 : 6),
+      reaction: reaction)
     pet.direction = facing < 0 ? -1 : 1
   }
 
@@ -230,9 +242,16 @@ final class PetGesture {
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)
     }
     if t >= 1 {
+      if let reaction = m.reaction {
+        let elapsed = now - m.time - delay - m.duration
+        if elapsed < TapReaction.duration {
+          pet.image = reaction.image(packs[pet.index], elapsed)
+          return true
+        }
+      }
       motion = nil
       pet.save()
-      pet.queue = [(m.steps == 0 ? 8 : 2, m.steps == 0 ? 0.72 : 0.18)]
+      pet.queue = [(m.steps == 0 ? 8 : (m.reaction == nil ? 2 : 0), m.steps == 0 ? 0.72 : 0.18)]
       pet.next = 0
     }
     return true

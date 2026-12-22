@@ -9,18 +9,18 @@ struct JumpPoses {
   let frames: [NSImage]
 
   init(dir: URL) {
-    frames = Self.load(dir)
+    frames = Self.load(dir, names: (0..<8).map { "hop-\($0).png" })
   }
 
-  private static func load(_ dir: URL) -> [NSImage] {
+  static func load(_ dir: URL, names: [String]) -> [NSImage] {
     var result = [NSImage]()
     let visible = CGContext(
       data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     guard let visible, let pixels = visible.data else { return [] }
     let sample = CGRect(x: 0, y: 0, width: 32, height: 32)
-    for page in 0..<(count / 8) {
-      guard let url = Pack.file(dir, "hop-\(page).png", limit: 4 << 20),
+    for name in names {
+      guard let url = Pack.file(dir, name, limit: 4 << 20),
         let src = CGImageSourceCreateWithURL(url as CFURL, nil),
         CGImageSourceGetType(src) as String? == "public.png",
         let meta = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
@@ -34,7 +34,8 @@ struct JumpPoses {
         guard let frame = sheet.cropping(to: cell) else { return [] }
         visible.clear(sample)
         visible.draw(frame, in: sample)
-        guard UnsafeRawBufferPointer(start: pixels, count: 32 * 32 * 4).contains(where: { $0 >= 32 })
+        guard
+          UnsafeRawBufferPointer(start: pixels, count: 32 * 32 * 4).contains(where: { $0 >= 32 })
         else { return [] }
         result.append(NSImage(cgImage: frame, size: NSSize(width: 384, height: 416)))
       }
@@ -65,7 +66,8 @@ enum DailyMotion: Int {
 
     func image(_ frames: [NSImage], facing: Int = 1, jump: JumpPoses? = nil) -> NSImage {
       let frame: NSImage
-      let offset: CGFloat, zoom: CGFloat
+      let offset: CGFloat
+      let zoom: CGFloat
       if let i = jumpIndex, let jump, jump.frames.indices.contains(i) {
         frame = jump.frames[i]
         offset = landingAdjustment
@@ -127,7 +129,8 @@ enum DailyMotion: Int {
     let lift = reduced ? 0.025 : 0.10
     return Pose(
       slot: slot, lift: lift * flight, scale: slot == 0 ? 1 : 1 - lift, jumpIndex: i,
-      landingAdjustment: reduced ? -0.067 * JumpPoses.flight(CGFloat(i) / CGFloat(JumpPoses.count)) : 0)
+      landingAdjustment: reduced
+        ? -0.067 * JumpPoses.flight(CGFloat(i) / CGFloat(JumpPoses.count)) : 0)
   }
 }
 
@@ -160,6 +163,7 @@ func verifyDailyMotion() {
       precondition(last == JumpPoses.count - 1)
     }
   }
+  TapReaction.verify()
   precondition(jump.pose(at: 1.58, reduced: false).slot == 17)
   precondition(jump.pose(at: 1.92, reduced: false).lift == 0)
 }

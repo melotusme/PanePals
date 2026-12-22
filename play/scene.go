@@ -38,11 +38,18 @@ const (
 	SwingStand
 	HighFive
 	Forehead
+	StarLeft
+	StarRight
+	StarTop
+	StarBottom
+	PushHang
+	PushStand
 	SceneCount
 )
 
 type Stage struct {
 	swingPhase  *float64
+	highlight   uint8
 	alternate   bool
 	airTime     float64
 	costumes    []wardrobe
@@ -191,6 +198,8 @@ func clamp(t float64) float64 { return min(1, max(0, t)) }
 func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
 	switch s.Kind {
+	case StarLeft, StarRight, StarTop, StarBottom:
+		return 4
 	case HighFive, Forehead:
 		return 2.6
 	case Taiji:
@@ -208,7 +217,7 @@ func (s *Stage) Duration() float64 {
 		return 3.52
 	case Fly, Garden:
 		return DepartDuration
-	case Hang, SwingStand:
+	case Hang, SwingStand, PushHang, PushStand:
 		return 8.1
 	case NapTop, Hammock:
 		return 12
@@ -239,9 +248,11 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
 	switch s.Kind {
+	case StarLeft, StarRight, StarTop, StarBottom:
+		s.starRim(c, t)
 	case HighFive, Forehead:
 		s.greeting(c, t)
-	case Swing, Slide, Bounce, Hang, SwingStand:
+	case Swing, Slide, Bounce, Hang, SwingStand, PushHang, PushStand:
 		s.celRides(im, c, t)
 	case Dig, Castle, Treasure, Kite:
 		s.celSand(im, c, t)

@@ -59,18 +59,29 @@ func main() {
 			start = int(frame)
 		}
 	}
+	interactive := os.Getenv("PANEPALS_INTERACTIVE") == "1" || (play.Sport(stage.Kind) && os.Getenv("PANEPALS_COURT") == "1")
+	joining := os.Getenv("PANEPALS_JOIN_LIGHT") == "1"
 	for i := start; ; i++ {
-		// Only window sports need a variable-width surface. Read the current
-		// width from the parent before each frame, including live resizes.
-		if play.Sport(stage.Kind) && os.Getenv("PANEPALS_COURT") == "1" {
-			if binary.Read(os.Stdin, binary.LittleEndian, &width) != nil || width < play.W || width > 6*play.H {
+		var light uint8
+		if interactive {
+			// The low word is the viewport width. The next byte is the
+			// current drag highlight, sampled on the same clock as the pose.
+			var request uint32
+			if binary.Read(os.Stdin, binary.LittleEndian, &request) != nil {
 				return
 			}
+			width, light = request&0xffff, uint8(request>>16)
+			if width < play.W || width > 6*play.H || (!play.Sport(stage.Kind) && width != play.W) {
+				return
+			}
+		}
+		if joining {
+			light = play.JoinLight(i)
 		}
 		if !pin && float64(i) >= stage.Duration()*play.FPS {
 			return
 		}
-		frame := stage.WindowFrame(float64(i)/play.FPS, pin, a[0] == "snap", int(width))
+		frame := stage.LitFrame(float64(i)/play.FPS, pin, a[0] == "snap", int(width), light)
 		if _, err := os.Stdout.Write(frame.Pix); err != nil {
 			return
 		}

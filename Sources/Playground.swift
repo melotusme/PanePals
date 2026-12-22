@@ -12,7 +12,7 @@ final class Playground: NSImageView {
   private(set) var currentKind: Int?
   private var dock: DockTarget?
   var currentDock: DockTarget? { dock }
-  private var soloTime = 0.0
+  private var sceneTime = 0.0
   private var soloFrame: (data: Data, width: Int, crop: Int)?
 
   func hitSolo(at pointer: CGPoint, guest: CGRect) -> Bool {
@@ -78,9 +78,7 @@ final class Playground: NSImageView {
     guard let target = dock, let pet = actors.first, now >= nextFollow else { return }
     nextFollow = now + 0.08
     guard
-      let host = HostWindow.visible().first(where: {
-        $0.id == target.host.id && $0.pid == target.host.pid
-      }), let rect = target.frame(host, pet)
+      let host = target.host.refreshed(), let rect = target.frame(host, pet)
     else {
       stop()
       return
@@ -205,9 +203,21 @@ final class Playground: NSImageView {
     }
     leave()
   }
+  private func addSwap(_ menu: NSMenu) {
+    guard actors.count == 2, !leaving, let code = currentKind else { return }
+    let verb = [0, 31, 32].contains(code) ? " 坐秋千" : " 先"
+    let name = packs[actors[1].index].name
+    menu.addItem(
+      Item("交换分工 · " + name + verb) {
+        guard self.actors.count == 2, self.currentKind == code else { return }
+        self.play(
+          code, Array(self.actors.reversed()), target: self.dock, joining: true, keepStage: true)
+      })
+  }
   override func rightMouseDown(with event: NSEvent) {
     let menu = NSMenu()
     menu.addItem(controller.reviewItem())
+    addSwap(menu)
     menu.addItem(Item("结束游乐场") { self.stop() })
     NSMenu.popUpContextMenu(menu, with: event, for: self)
   }
@@ -232,6 +242,7 @@ final class Playground: NSImageView {
       selected.swapAt(0, i)
     }
     let team = Array(selected.prefix(2))
+    addSwap(menu)
     if renderer != nil { menu.addItem(Item("结束游乐场") { self.stop() }) }
     guard !team.isEmpty else { return }
     let soloLabels = ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"]
@@ -356,19 +367,27 @@ final class Playground: NSImageView {
           ? "snap" : (loop || target?.pinned == true ? "pin" : "play"), String(kind),
       ]
       + team.compactMap { packs[$0.index].dir?.path }
-    let input = target?.rim.court == true ? Pipe() : nil
+    let variableWidth = target?.rim.court == true
+    let interactive = variableWidth || (team.count == 1 && !leaving)
+    let input = interactive ? Pipe() : nil
+    var environment = ProcessInfo.processInfo.environment
+    if joining && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      environment["PANEPALS_JOIN_LIGHT"] = "1"
+    }
     if let input {
       _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
       p.standardInput = input
-      p.environment = ProcessInfo.processInfo.environment.merging(["PANEPALS_COURT": "1"]) {
-        _, new in new
-      }
+      environment["PANEPALS_INTERACTIVE"] = "1"
     }
-    if keepStage, let currentKind, [0, 14, 24].contains(currentKind) {
-      var environment = ProcessInfo.processInfo.environment
-      environment["PANEPALS_JOIN_SWING"] = "\(currentKind) \(soloTime)"
-      p.environment = environment
+    let swings = [0, 14, 24, 31, 32]
+    let inheritsPhase =
+      keepStage && swings.contains(base)
+      && currentKind.map { swings.contains(Duet.base($0)) } == true
+    let timeOffset = inheritsPhase ? sceneTime : 0
+    if inheritsPhase, let currentKind {
+      environment["PANEPALS_JOIN_SWING"] = "\(Duet.base(currentKind)) \(timeOffset)"
     }
+    p.environment = environment
     p.standardOutput = pipe
     do { try p.run() } catch {
       stop()
@@ -407,6 +426,7 @@ final class Playground: NSImageView {
     panel.alphaValue = first.panel.alphaValue
     panel.ignoresMouseEvents =
       automated || first.panel.ignoresMouseEvents
+    for pet in team { pet.gesture.cancel(pet) }
     actors = team
     renderer = p
     currentKind = kind
@@ -419,13 +439,17 @@ final class Playground: NSImageView {
       while p.isRunning || count > 0 {
         var width = 864
         if let input {
-          width = DispatchQueue.main.sync {
-            guard self.renderer === p else { return 0 }
+          let (w, light) = DispatchQueue.main.sync { () -> (Int, UInt32) in
+            guard self.renderer === p else { return (0, 0) }
             let size = self.panel.frame.size
-            return max(864, min(3456, Int((576 * size.width / max(1, size.height)).rounded())))
+            let w =
+              variableWidth
+              ? max(864, min(3456, Int((576 * size.width / max(1, size.height)).rounded()))) : 864
+            return (w, UInt32(first.light * 255))
           }
-          if width == 0 { break }
-          var request = UInt32(width).littleEndian
+          if w == 0 { break }
+          width = w
+          var request = (UInt32(w) | (light << 16)).littleEndian
           do {
             try input.fileHandleForWriting.write(
               contentsOf: withUnsafeBytes(of: &request) { Data($0) })
@@ -441,13 +465,15 @@ final class Playground: NSImageView {
           let display =
             target?.rim.vertical == true
             ? (cg.cropping(
-              to: CGRect(x: base == 10 || base == 22 ? 432 : 0, y: 0, width: 432, height: 576))
+              to: CGRect(x: [10, 22, 28].contains(base) ? 432 : 0, y: 0, width: 432, height: 576))
               ?? cg)
             : cg
-          let crop = base == 10 || base == 22 ? 432 : 0
+          let crop = target?.rim.vertical == true && [10, 22, 28].contains(base) ? 432 : 0
+          self.sceneTime =
+            timeOffset
+            + max(0, Double(count) / 30 - (target?.impact == true && !joining ? 0.09 : 0))
           if team.count == 1 && !self.leaving {
             self.soloFrame = (bytes, width, crop)
-            self.soloTime = max(0, Double(count) / 30 - (target?.impact == true ? 0.09 : 0))
           }
           self.updateHitTesting(bytes, width: width, crop: crop)
           self.image = NSImage(

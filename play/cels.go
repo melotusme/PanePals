@@ -24,6 +24,9 @@ var celKeys = [...]string{
 const firstCel = FormB + 12
 
 var sceneSheets = [SceneCount][]string{
+	PushHang: {"swing", "push"}, PushStand: {"swing", "push"},
+	StarLeft: {"peek", "outer", "ridewalk"}, StarRight: {"peek", "outer", "ridewalk"},
+	StarTop: {"kitehelp", "catch"}, StarBottom: {"jump", "forehead"},
 	HighFive: {"greet"}, Forehead: {"forehead"},
 	Swing: {"swing", "push"}, Slide: {"climb", "slide", "ridewalk"}, Bounce: {"jump"},
 	Dig: {"sand"}, Castle: {"sand", "castle"}, Treasure: {"sand", "treasure"}, Kite: {"kite", "kitehelp"},
@@ -123,8 +126,31 @@ func (f *Frames) loadCels(dir string, kind int) {
 }
 func (s *Stage) cel(i int, key string, n int) *image.RGBA {
 	im, _ := s.Cast[i][celBase(key)+n].(*image.RGBA)
+	if s.highlight != 0 && im != nil {
+		out := image.NewRGBA(im.Bounds())
+		draw.Draw(out, out.Rect, im, im.Rect.Min, draw.Src)
+		Highlight(out, s.highlight)
+		return out
+	}
 	return im
 }
+
+// Highlight operates on premultiplied colour, before scenery is composited.
+// Keep the original alpha, including the antialiasing around hair and clothing.
+func Highlight(im *image.RGBA, amount uint8) {
+	for y := im.Rect.Min.Y; y < im.Rect.Max.Y; y++ {
+		start := im.PixOffset(im.Rect.Min.X, y)
+		row := im.Pix[start : start+4*im.Rect.Dx()]
+		for i := 0; i < len(row); i += 4 {
+			a := int(row[i+3])
+			for k := 0; k < 3; k++ {
+				v := int(row[i+k])
+				row[i+k] = uint8(v + ((a-v)*int(amount)+127)/255)
+			}
+		}
+	}
+}
+
 func (s *Stage) hasCels() bool {
 	if s.Kind < 0 || s.Kind >= SceneCount || len(s.Cast) == 0 || len(sceneSheets[s.Kind]) == 0 {
 		return false

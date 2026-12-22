@@ -16,10 +16,14 @@ const DailyJumpFrames = 64
 // recovery. The transparent margins register the soles and flight path.
 // A partial or corrupt strip must never enter the playback queue.
 func LoadDailyJump(dir string) []*image.RGBA {
+	return loadStrips(dir, "hop", 0, DailyJumpFrames/8)
+}
+
+func loadStrips(dir, prefix string, start, pages int) []*image.RGBA {
 	const w, h = 288, 312
-	frames := make([]*image.RGBA, 0, DailyJumpFrames)
-	for index := 0; index < DailyJumpFrames/8; index++ {
-		path := filepath.Join(dir, fmt.Sprintf("hop-%d.png", index))
+	frames := make([]*image.RGBA, 0, pages*8)
+	for index := 0; index < pages; index++ {
+		path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", prefix, start+index))
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {
 			return nil

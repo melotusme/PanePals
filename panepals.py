@@ -84,13 +84,32 @@ def greeting_drawings(pet, key, fallback, mirror):
     except (GLib.Error,OSError,ValueError):
         return [(pet.frames[i],57) for i in fallback]
 
+TAPS = (
+    (0,2,3,4,16,17,4,2), (1,2,3,16,17,15,2,0), (9,10,15,3,16,4,2,0),
+    (0,2,3,4,3,4,3,2), (9,10,11,13,14,11,10,9), (21,22,21,22,21,22,23,23),
+    (0,2,1,15,15,1,2,0), (0,18,19,20,19,20,18,2),
+)
+
+def tap_pair(x,y):
+    if x*x+y*y<.12**2:
+        return (7,3)
+    if abs(y)<=abs(x)*.41421356:
+        return (2,3)
+    if abs(x)<=abs(y)*.41421356:
+        return (0,1) if y>0 else (5,6)
+    return (1,2) if y>0 else (4,5)
+
 class Meeting:
     def __init__(self,host,guest):
         self.app=host.app
         self.pair=(host,guest)
         self.origins=(host.pos,guest.origin)
-        key,self.ticks,self.gaps,fallback=GREETINGS[self.app.turn]
-        self.app.turn=(self.app.turn+1)%len(GREETINGS)
+        self.height=host.pos[1]
+        if self.app.turn>=len(GREETINGS):
+            self.pair=self.pair[::-1]
+            self.origins=self.origins[::-1]
+        key,self.ticks,self.gaps,fallback=GREETINGS[self.app.turn%len(GREETINGS)]
+        self.app.turn=(self.app.turn+1)%(2*len(GREETINGS))
         self.sheets=[greeting_drawings(p,key,fallback,i==1) for i,p in enumerate(self.pair)]
         self.timer=0
         self.frame=0
@@ -110,7 +129,7 @@ class Meeting:
             return False
         for i,p in enumerate(self.pair):
             texture,reach=self.sheets[i][n]
-            p.place(self.center+(1-2*i)*(reach+self.gaps[n]*.17),self.origins[0][1])
+            p.place(self.center+(1-2*i)*(reach+self.gaps[n]*.17),self.height)
             p.picture.set_from_paintable(texture)
         self.frame+=1
         duration=(self.ticks+(78,))[n+1]-self.ticks[n]
@@ -178,6 +197,7 @@ class Pet:
         if self.app.meeting:
             self.app.meeting.finish()
         self.dragging=True
+        self.touch=(x/max(1,self.picture.get_width())-.5,.5-y/max(1,self.picture.get_height()))
         self.origin=self.pos
         self.moved=False
 
@@ -186,8 +206,27 @@ class Pet:
             self.moved=True
             # Coordinates are local to the moving surface.
             self.place(self.pos[0]-x,self.pos[1]-y)
+            other=self.partner()
+            for p in self.app.pets:
+                if other and p in (self,other):
+                    p.picture.add_css_class("invited")
+                else:
+                    p.picture.remove_css_class("invited")
+
+    def partner(self):
+        visible=[p for p in self.app.pets if p.window.get_visible()]
+        if len(visible)==2 and self in visible:
+            other=next(p for p in visible if p is not self)
+            if abs(self.pos[0]-other.pos[0])<=52 and abs(self.pos[1]-other.pos[1])<=69:
+                return other
+        return None
+
+    def unlight(self):
+        for p in self.app.pets:
+            p.picture.remove_css_class("invited")
 
     def cancel_drag(self,*args):
+        self.unlight()
         if self.dragging:
             self.dragging=False
             self.place(*self.origin)
@@ -197,17 +236,45 @@ class Pet:
         if not self.dragging:
             return
         self.dragging=False
+        self.unlight()
         if self.moved:
-            visible=[p for p in self.app.pets if p.window.get_visible()]
-            if len(visible)==2 and self in visible:
-                other=next(p for p in visible if p is not self)
-                if abs(self.pos[0]-other.pos[0])<=52 and abs(self.pos[1]-other.pos[1])<=69:
-                    Meeting(other,self)
-                    return
+            other=self.partner()
+            if other:
+                Meeting(other,self)
+                return
             settings[self.key]=self.pos
             save()
+            screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
+            right,bottom=self.pos
+            edges=(screen.width-172-right,right,screen.height-210-bottom,bottom)
+            if min(edges)<=14:
+                self.edge(edges.index(min(edges)))
+        elif not self.sleeping and random.randrange(2):
+            dx,dy=self.touch
+            self.react(random.choice(tap_pair(dx,dy)),dx<0)
         else:
             self.action(0 if self.sleeping else 1)
+
+    def edge(self,side):
+        screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
+        x,y=self.pos
+        self.place(*((screen.width-172,y),(0,y),(x,screen.height-210),(x,0))[side])
+        settings[self.key]=self.pos
+        save()
+        self.react((3,3,0,4)[side],side==1 or (side>=2 and x<screen.width/2-78))
+
+    def react(self,kind,mirror):
+        self.action(0)
+        self.seq=[]
+        frames=jump_drawings(BASE/"Packs"/self.key,kind,mirror)
+        if not frames:
+            frames=[self.frames[i] for i in TAPS[kind]]
+            if mirror:
+                frames=[Gdk.Texture.new_for_pixbuf(Gdk.pixbuf_get_from_texture(im).flip(True)) for im in frames]
+        self.strip=[im for im,duration in zip(frames,(3,3,3,3,4,3,3,4)) for _ in range(duration)]
+        self.hop_index=0
+        self.hop_tick()
+        self.hop_timer=GLib.timeout_add(40,self.hop_tick)
 
     def action(self,n):
         sequences=[
@@ -226,17 +293,18 @@ class Pet:
         self.last=-1
         if n==4 and len(self.frames)==24+64:
             self.seq=[]
+            self.strip=self.frames[24:]
             self.hop_index=0
             self.hop_tick()
             self.hop_timer=GLib.timeout_add(40,self.hop_tick)
 
     def hop_tick(self):
-        if self.hop_index>=64:
+        if self.hop_index>=len(self.strip):
             self.hop_timer=0
             self.picture.set_from_paintable(self.frames[0])
             self.last=0
             return False
-        self.picture.set_from_paintable(self.frames[24+self.hop_index])
+        self.picture.set_from_paintable(self.strip[self.hop_index])
         self.hop_index+=1
         return True
 
@@ -286,6 +354,9 @@ class Pet:
             target.append(b)
         for i,label in enumerate(["挥挥手","打招呼","送颗心","睡一会儿","跳一跳","画给你看","捉迷藏","向右走几步"]):
             item(label,lambda i=i:self.action(i))
+        target=section("屏幕边缘")
+        for side,label in enumerate(("左沿向右挥手","右沿向左挥手","上沿接星","下沿踢星")):
+            item(label,lambda side=side:self.edge(side))
         target=section("角色与形象")
         for other in self.app.pets:
             if other is not self:
@@ -310,7 +381,7 @@ class Desktop(Gtk.Application):
         if not Layer.is_supported():
             raise RuntimeError("Wayland layer shell unavailable")
         style=Gtk.CssProvider()
-        style.load_from_data(b"window.pet { background: transparent; box-shadow:none; } .notice {background:#e2f6ed;color:#164936;border-radius:15px;padding:12px;font-weight:bold;}")
+        style.load_from_data(b"window.pet image.invited { filter:brightness(1.65); } window.pet { background: transparent; box-shadow:none; } .notice {background:#e2f6ed;color:#164936;border-radius:15px;padding:12px;font-weight:bold;}")
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.meeting=None
         self.turn=0
@@ -404,11 +475,11 @@ MCowBQYDK2VwAyEAO3q9VcGeLhISq6MHf1P6JCcZA1VCFyGPXfO41F8RDUE=
 """
 ASSET="panepals.py"
 
-def jump_drawings(folder):
+def jump_drawings(folder,tap=None,mirror=False):
     drawings=[]
     try:
-        for page in range(8):
-            path=folder/f"hop-{page}.png"
+        for page in range(8 if tap is None else 1):
+            path=folder/(f"hop-{page}.png" if tap is None else f"cel-tap-{tap}.png")
             if path.is_symlink() or not path.is_file() or path.stat().st_size>4<<20:
                 return []
             with path.open("rb") as stream:
@@ -426,7 +497,7 @@ def jump_drawings(folder):
                     sample=cell.scale_simple(32,32,GdkPixbuf.InterpType.BILINEAR)
                     if max(sample.get_pixels()[3::4])<32:
                         return []
-                drawings.append(Gdk.Texture.new_for_pixbuf(cell))
+                drawings.append(Gdk.Texture.new_for_pixbuf(cell.flip(True) if mirror else cell))
     except (GLib.Error,OSError,ValueError):
         return []
     return drawings

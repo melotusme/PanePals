@@ -16,19 +16,13 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	const pivot = 422.
 	x, y := pivot+392*math.Sin(a), 62+392*math.Cos(a)
 	if len(s.Cast) > 1 {
-		// Absorb the return over both planted feet. The pusher follows
-		// the handhold by leaning at the ankle, never by sliding the feet.
-		gripY := y - 27
-		// The padded backrest is bolted to the short seat. The palms
-		// meet its outer edge only during the reversal.
-		bar(c, teal, 7, x-59, y, x-69, gripY)
-		bar(c, coral, 9, x-87, gripY, x-60, gripY)
+		gripY := y + 4
 		shade(c, 124, 526, 62)
 		if k := s.costumes[1]; k.shirt != nil {
-			at, p := swingPush(turn, point{x - 73, gripY})
+			at, p := swingPush(turn, point{x - 69, gripY})
 			p.drawRide(im, k, at, pushScale, 1, Swing)
 		} else {
-			p := pushPose(s.Cast[1][13], point{254, 194}, 261, turn, x-73)
+			p := pushPose(s.Cast[1][13], point{254, 194}, 261, turn, x-69)
 			p.paint(im, s.Cast[1][13])
 		}
 	}

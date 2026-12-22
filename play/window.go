@@ -87,7 +87,7 @@ func (s *Stage) JoinSwing(previous int, seconds float64) {
 		switch k {
 		case Swing:
 			return 2.4
-		case SwingStand, Hang:
+		case SwingStand, Hang, PushHang, PushStand:
 			return 2.7
 		}
 		return 0
@@ -100,13 +100,30 @@ func (s *Stage) JoinSwing(previous int, seconds float64) {
 	s.swingPhase = &offset
 }
 
+// SwingTime includes any previous handoff, so repeated role changes
+// retain the original pendulum instead of restarting the clock.
+func (s *Stage) SwingTime(elapsed float64) float64 {
+	if s.swingPhase != nil {
+		return elapsed + *s.swingPhase
+	}
+	return elapsed
+}
+
+// LitFrame applies a drag or join cue to the actors only, including
+// live solo scenes. No highlight state carries over to another frame.
+func (s *Stage) LitFrame(t float64, pin, impact bool, width int, light uint8) *image.RGBA {
+	s.highlight = light
+	defer func() { s.highlight = 0 }()
+	return s.WindowFrame(t, pin, impact, width)
+}
+
 // The impact is a one-shot, never replayed when a pinned scene loops.
 func (s *Stage) WindowFrame(t float64, pin, impact bool, width int) *image.RGBA {
 	if s.width == 0 && s.Kind == Bag && len(s.Cast) == 2 {
 		s.airTime = .65 * clamp(float64(width-W)/(6*H-W))
 	}
 	if s.swingPhase != nil {
-		return s.Frame(math.Mod(t+*s.swingPhase, s.Duration()))
+		return s.Frame(math.Mod(s.SwingTime(t), s.Duration()))
 	}
 	elapsed := t
 	if impact {
@@ -119,26 +136,36 @@ func (s *Stage) WindowFrame(t float64, pin, impact bool, width int) *image.RGBA 
 		t = math.Mod(t, s.Duration())
 	}
 	s.width = max(W, min(6*H, width))
+	if impact && elapsed < .09 {
+		before := s.highlight
+		s.highlight = max(before, 204)
+		defer func() { s.highlight = before }()
+	}
 	im := s.Playback(t, pin)
-	if !impact || elapsed >= .36 {
+	if !impact || elapsed < .09 || elapsed >= .36 || (s.Kind >= StarLeft && s.Kind <= StarBottom) {
 		return im
 	}
-	if elapsed < .09 {
-		for j := 0; j < len(im.Pix); j += 4 {
-			a := im.Pix[j+3]
-			for k := 0; k < 3; k++ {
-				im.Pix[j+k] = uint8((int(a)*4 + int(im.Pix[j+k])) / 5)
-			}
-		}
-	} else {
-		u := (elapsed - .09) / .27
-		dy := int(22 * math.Sin(pi*u) * (1 - u))
-		if s.Kind == Hang || s.Kind == Hammock {
-			dy = -dy
-		}
-		out := image.NewRGBA(im.Bounds())
-		draw.Draw(out, out.Bounds(), im, image.Pt(0, dy), draw.Src)
-		im = out
+	u := (elapsed - .09) / .27
+	dy := int(22 * math.Sin(pi*u) * (1 - u))
+	offset := image.Pt(0, dy)
+	switch s.Kind {
+	case Hang, Hammock, PushHang:
+		offset.Y = -dy
+	case PeekRight, InsideLeft:
+		offset = image.Pt(-dy, 0)
+	case PeekLeft, InsideRight:
+		offset = image.Pt(dy, 0)
 	}
-	return im
+	out := image.NewRGBA(im.Bounds())
+	draw.Draw(out, out.Bounds(), im, offset, draw.Src)
+	return out
+}
+
+// One brief accent at the start of a duet. Never repeat it at a loop seam.
+func JoinLight(tick int) uint8 {
+	fade := [...]uint8{154, 182, 136, 87, 45, 17}
+	if tick >= 0 && tick < len(fade) {
+		return fade[tick]
+	}
+	return 0
 }

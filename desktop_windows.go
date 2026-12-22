@@ -84,6 +84,8 @@ type pet struct {
 	seq             []int
 	wait, step, dir int
 	last            int
+	tap             []image.Image
+	tapLeft         bool
 	jump            []*image.RGBA
 	jumpFrame       int // 1-based while playing, zero for the normal pose sequence
 }
@@ -100,9 +102,12 @@ type monitorInfo struct {
 }
 
 func monitor(hwnd uintptr) monitorInfo {
+	return displayInfo(u("MonitorFromWindow", hwnd, 2))
+}
+func displayInfo(handle uintptr) monitorInfo {
 	var m monitorInfo
 	m.Size = uint32(unsafe.Sizeof(m))
-	if u("GetMonitorInfoW", u("MonitorFromWindow", hwnd, 2), ptr(&m)) == 0 {
+	if u("GetMonitorInfoW", handle, ptr(&m)) == 0 {
 		m.Screen = area
 		m.Work = area
 	}
@@ -118,6 +123,10 @@ func (p *pet) draw(n int, mirror bool) {
 	p.last = n
 }
 func (p *pet) redraw() {
+	if len(p.tap) > 0 {
+		p.paint(p.tap[0], p.pos, pt{p.w, p.h}, p.tapLeft)
+		return
+	}
 	if p.jumpFrame > 0 {
 		p.paint(p.jump[p.jumpFrame-1], p.pos, pt{p.w, p.h}, false)
 		return
@@ -141,6 +150,9 @@ func (p *pet) paint(im image.Image, pos, size pt, mirror bool) {
 	prev := g("SelectObject", dc, bm)
 	dest := &image.RGBA{Pix: unsafe.Slice((*byte)(bits), int(width*height*4)), Stride: int(width) * 4, Rect: image.Rect(0, 0, int(width), int(height))}
 	xd.ApproxBiLinear.Scale(dest, dest.Rect, im, im.Bounds(), xd.Src, nil)
+	if invitation != nil && (p == active || p == invitation.host) && (current == nil || current.actors[0] != p) {
+		play.Highlight(dest, pulseLight())
+	}
 	pixels := unsafe.Slice((*uint32)(bits), int(width*height))
 	for y := 0; y < int(height); y++ {
 		row := pixels[y*int(width) : (y+1)*int(width)]
@@ -205,7 +217,26 @@ func rims(inside bool) []activity {
 	}
 }
 
-var edges = append(rims(true), rims(false)...)
+var starEdges = []activity{
+	{play.Placement{Kind: play.StarLeft, Side: play.Left, Inside: true}, "左侧点星"},
+	{play.Placement{Kind: play.StarRight, Side: play.Right, Inside: true}, "右侧点星"},
+	{play.Placement{Kind: play.StarTop, Side: play.Top, Inside: true}, "上沿吊云摘星"},
+	{play.Placement{Kind: play.StarBottom, Side: play.Bottom, Inside: true}, "下沿跃过滚星"},
+}
+
+func pushes(inside bool) []activity {
+	top, bottom := play.PushHang, play.PushStand
+	if !inside {
+		top, bottom = bottom, top
+	}
+	return []activity{
+		{play.Placement{Kind: top, Side: play.Top, Inside: inside}, "上沿 · 帮忙推秋千"},
+		{play.Placement{Kind: bottom, Side: play.Bottom, Inside: inside}, "下沿 · 帮忙推秋千"},
+	}
+}
+
+var screenEdges = append(rims(true), starEdges...)
+var edges = append(append([]activity{}, screenEdges...), rims(false)...)
 var sports = []activity{
 	{play.Placement{Kind: play.Bag, Side: play.Bottom, Inside: true}, "丢沙包"},
 	{play.Placement{Kind: play.Badminton, Side: play.Bottom, Inside: true}, "打羽毛球"},
@@ -250,6 +281,12 @@ func startGame(actors []*pet, k int, auto bool) {
 
 func choose(actors []*pet, auto bool) {
 	if options.Mode == 4 || rand.IntN(3) == 0 {
+		if rand.IntN(2) == 0 {
+			if a := findDisplay(actors[0], []activity{screenEdges[rand.IntN(len(screenEdges))]}, nil, false); a != nil {
+				begin(actors, a.Kind, a, auto)
+				return
+			}
+		}
 		pool := append(append([]activity{}, edges...), sports...)
 		first := edgeDeck.Draw(0, len(pool))
 		pool[0], pool[first] = pool[first], pool[0]
@@ -275,7 +312,7 @@ func automatic() {
 		if p == nil || !p.shown {
 			continue
 		}
-		if p.nap || p.step > 0 || p.jumpFrame > 0 || len(p.seq) > 0 {
+		if p.nap || p.step > 0 || p.jumpFrame > 0 || len(p.tap) > 0 || len(p.seq) > 0 {
 			return
 		}
 		actors = append(actors, p)
@@ -292,8 +329,9 @@ func automatic() {
 }
 
 type target struct {
-	hwnd  uintptr
-	owner uint32
+	display uintptr
+	hwnd    uintptr
+	owner   uint32
 	activity
 	impact   bool
 	fraction float64
@@ -322,6 +360,46 @@ func hostBox(hwnd uintptr) (image.Rectangle, uint32) {
 		return image.Rectangle{}, 0
 	}
 	return r.box(), pid
+}
+func (a *target) geometry() (image.Rectangle, image.Rectangle, bool) {
+	if a.display != 0 {
+		var m monitorInfo
+		m.Size = uint32(unsafe.Sizeof(m))
+		ok := u("GetMonitorInfoW", a.display, ptr(&m)) != 0
+		return m.Work.box(), m.Work.box(), ok
+	}
+	r, pid := hostBox(a.hwnd)
+	return r, monitor(a.hwnd).Work.box(), pid != 0 && pid == a.owner
+}
+func findDisplay(p *pet, kinds []activity, drop *pt, pinned bool) *target {
+	id := u("MonitorFromWindow", p.hwnd, 2)
+	if drop != nil {
+		xy := uintptr(uint32(drop.x)) | uintptr(uint32(drop.y))<<32
+		id = u("MonitorFromPoint", xy, 2)
+	}
+	work := displayInfo(id).Work.box()
+	var best *target
+	nearest := math.Inf(1)
+	for _, k := range kinds {
+		if !k.Inside || k.Court() {
+			continue
+		}
+		f := float64(p.pos.x+p.w/2-int32(work.Min.X)) / float64(work.Dx())
+		if k.Side <= play.Right {
+			f = float64(p.pos.y+p.h/2-int32(work.Min.Y)) / float64(work.Dy())
+		}
+		f = max(0, min(1, f))
+		score := 0.
+		if drop != nil {
+			f, score = k.ScreenDrop(work, petBox(p.pos, pt{p.w, p.h}), image.Pt(int(drop.x), int(drop.y)), int(max(18, min(96, p.h*16/100))))
+		}
+		if score >= nearest || k.Frame(work, work, int(p.h), f).Empty() {
+			continue
+		}
+		best = &target{display: id, activity: k, fraction: f, pinned: pinned, impact: drop != nil}
+		nearest = score
+	}
+	return best
 }
 func findEdge(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 	work := monitor(p.hwnd).Work.box()
@@ -381,10 +459,11 @@ var candidate *target
 var ghost pet
 
 type meeting struct {
-	host   *pet
-	source int
-	box    image.Rectangle
-	duet   play.Duet
+	host    *pet
+	source  int
+	box     image.Rectangle
+	duet    play.Duet
+	swapped bool
 }
 
 var invitation *meeting
@@ -429,7 +508,7 @@ func (p *pet) meet(cur pt) *meeting {
 	if len(choices) == 0 || !play.Meets(petBox(p.pos, pt{p.w, p.h}), box, image.Pt(int(cur.x), int(cur.y)), frame) {
 		return nil
 	}
-	return &meeting{host, source, box, choices[turns[source]]}
+	return &meeting{host, source, box, choices[turns[source]%len(choices)], turns[source] >= len(choices)}
 }
 
 func (p *pet) join(m *meeting) {
@@ -439,17 +518,37 @@ func (p *pet) join(m *meeting) {
 		copy.impact = false
 		edge = &copy
 	}
-	turns[m.source] = (turns[m.source] + 1) % len(play.Duets[m.source])
+	turns[m.source] = (turns[m.source] + 1) % (2 * len(play.Duets[m.source]))
 	p.pos = original
 	p.step = 0
 	p.seq = nil
 	p.nap = false
 	p.last = 0
-	startShow([]*pet{m.host, p}, m.duet.Code, edge, false, true)
+	actors := []*pet{m.host, p}
+	if m.swapped {
+		actors[0], actors[1] = actors[1], actors[0]
+	}
+	startShow(actors, m.duet.Code, edge, false, true)
 }
 
-func hideHint() {
+func pulseLight() uint8 {
+	return uint8(84 + 53*math.Sin(float64(time.Now().UnixMilli()%750)*2*math.Pi/750))
+}
+func clearInvitation() {
+	if invitation == nil {
+		return
+	}
+	host := invitation.host
 	invitation = nil
+	if active != nil {
+		active.redraw()
+	}
+	if current == nil || current.actors[0] != host {
+		host.redraw()
+	}
+}
+func hideHint() {
+	clearInvitation()
 	candidate = nil
 	if ghost.hwnd != 0 {
 		u("ShowWindow", ghost.hwnd, 0)
@@ -457,7 +556,11 @@ func hideHint() {
 }
 
 func (p *pet) hint(cur pt) {
-	invitation = p.meet(cur)
+	match := p.meet(cur)
+	if match == nil {
+		clearInvitation()
+	}
+	invitation = match
 	if invitation != nil {
 		candidate = nil
 		p.pulse()
@@ -467,7 +570,10 @@ func (p *pet) hint(cur pt) {
 		hideHint()
 		return
 	}
-	candidate = findEdge(p, dragChoices, &cur, true)
+	candidate = findDisplay(p, dragChoices, &cur, true)
+	if candidate == nil {
+		candidate = findEdge(p, dragChoices, &cur, true)
+	}
 	if candidate == nil {
 		hideHint()
 		return
@@ -479,11 +585,23 @@ func (p *pet) pulse() {
 	a := candidate
 	var b image.Rectangle
 	if invitation != nil {
+		p.redraw()
+		if current == nil || current.actors[0] != invitation.host {
+			invitation.host.redraw()
+		}
 		b = invitation.box
+		work := monitor(p.hwnd).Work.box()
+		w := min(225, work.Dx())
+		x := max(work.Min.X, min(work.Max.X-w, b.Min.X+(b.Dx()-w)/2))
+		y := b.Min.Y - 58
+		if y < work.Min.Y {
+			y = min(work.Max.Y-58, b.Max.Y)
+		}
+		b = image.Rect(x, y, x+w, y+58)
 	} else if a != nil {
-		host, id := hostBox(a.hwnd)
-		b = a.Frame(host, monitor(a.hwnd).Work.box(), int(p.h), a.fraction)
-		if id != a.owner || b.Empty() {
+		host, work, ok := a.geometry()
+		b = a.Frame(host, work, int(p.h), a.fraction)
+		if !ok || b.Empty() {
 			hideHint()
 			return
 		}
@@ -500,13 +618,13 @@ func (p *pet) pulse() {
 	w, h := b.Dx(), b.Dy()
 	c := gg.NewContext(w, h)
 	pulse := .5 + .5*math.Sin(float64(time.Now().UnixMilli()%850)*2*math.Pi/850)
-	c.SetRGBA(.08, .28, .42, .09+.08*pulse)
-	c.DrawRoundedRectangle(2, 2, float64(w-4), float64(h-4), 14)
-	c.FillPreserve()
-	c.SetRGBA(.55, 1, .93, .55+.4*pulse)
-	c.SetLineWidth(3)
-	c.Stroke()
 	if a != nil {
+		c.SetRGBA(.08, .28, .42, .09+.08*pulse)
+		c.DrawRoundedRectangle(2, 2, float64(w-4), float64(h-4), 14)
+		c.FillPreserve()
+		c.SetRGBA(.55, 1, .93, .55+.4*pulse)
+		c.SetLineWidth(3)
+		c.Stroke()
 		side := a.Side
 		if !a.Inside {
 			side ^= 1
@@ -539,7 +657,9 @@ func drawHintText(dc uintptr, pixels []uint32, w, h int32) {
 	if invitation != nil {
 		label = "松手一起玩\n" + invitation.duet.Title
 	} else {
-		if candidate.Inside {
+		if candidate.display != 0 {
+			label = "屏幕"
+		} else if candidate.Inside {
 			label = "内侧"
 		}
 		label += " · 松手吸附\n" + candidate.label
@@ -564,17 +684,16 @@ func drawHintText(dc uintptr, pixels []uint32, w, h int32) {
 }
 func (s *show) follow() bool {
 	a := s.edge
-	box, pid := hostBox(a.hwnd)
-	if pid != a.owner {
+	box, work, ok := a.geometry()
+	if !ok {
 		return false
 	}
-	work := monitor(a.hwnd).Work.box()
 	frame := a.Frame(box, work, int(s.actors[0].h), a.fraction)
 	if frame.Empty() {
 		return false
 	}
 	s.bounds = box.Intersect(work)
-	if a.Court() || s.adjusted {
+	if a.Court() {
 		frame = options.Position.Place(frame, s.bounds, false)
 	}
 	s.pos = pt{int32(frame.Min.X), int32(frame.Min.Y)}
@@ -634,7 +753,7 @@ type show struct {
 	start          time.Time
 	pos, size      pt
 	bounds         image.Rectangle
-	adjusted       bool
+	joining        bool
 }
 
 func (s *show) movable() bool {
@@ -648,7 +767,6 @@ func (s *show) positionFree() {
 	s.pos = pt{int32(at.X), int32(at.Y)}
 }
 func (s *show) reposition() {
-	s.adjusted = true
 	if s.edge == nil {
 		s.positionFree()
 	} else if !s.follow() {
@@ -660,6 +778,15 @@ func (s *show) reposition() {
 	u("SetWindowPos", s.actors[0].hwnd, 0, uintptr(s.pos.x), uintptr(s.pos.y), 0, 0, 21)
 }
 func (s *show) dragTo(at pt) {
+	if a := s.edge; a != nil && !a.Court() {
+		f := float64(at.x+s.size.x/2-int32(s.bounds.Min.X)) / float64(s.bounds.Dx())
+		if a.Side <= play.Right {
+			f = float64(at.y+s.size.y/2-int32(s.bounds.Min.Y)) / float64(s.bounds.Dy())
+		}
+		a.fraction = max(0, min(1, f))
+		s.reposition()
+		return
+	}
 	options.Position.Drag(image.Pt(int(at.x), int(at.y)), image.Pt(int(s.size.x), int(s.size.y)), s.bounds, s.edge == nil)
 	s.reposition()
 }
@@ -682,6 +809,7 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
 	previous := current
 	stopShow()
 	for _, actor := range actors {
+		actor.stopTap()
 		actor.stopJump()
 	}
 	p := actors[0]
@@ -696,14 +824,14 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
 		cast = append(cast, frames[other.idx])
 		u("ShowWindow", other.hwnd, 0)
 	}
-	current = &show{edge: edge, automated: automated, actors: actors, scene: play.New(kind, cast), start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
-	if joining && previous != nil && previous.actors[0] == p {
+	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: play.New(kind, cast), start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
+	if joining && previous != nil && (previous.actors[0] == p || len(actors) > 1 && actors[1] == previous.actors[0]) {
 		current.pos, current.size, current.bounds = previous.pos, previous.size, previous.bounds
 		age := time.Since(previous.start).Seconds()
 		if previous.edge != nil && previous.edge.impact {
 			age = max(0, age-.09)
 		}
-		current.scene.JoinSwing(previous.scene.Kind, age)
+		current.scene.JoinSwing(previous.scene.Kind, previous.scene.SwingTime(age))
 	} else if !joining && edge == nil && (len(actors) == 2 || play.Sport(current.scene.Kind)) {
 		current.positionFree()
 	}
@@ -731,12 +859,16 @@ func (s *show) render() {
 		s.leave()
 		return
 	}
-	frame := s.scene.WindowFrame(t, pin, s.edge != nil && s.edge.impact, play.H*int(s.size.x)/int(s.size.y))
+	var light uint8
+	if s.joining {
+		light = play.JoinLight(int(t * play.FPS))
+	}
+	if invitation != nil && invitation.host == s.actors[0] {
+		light = pulseLight()
+	}
+	frame := s.scene.LitFrame(t, pin, s.edge != nil && s.edge.impact, play.H*int(s.size.x)/int(s.size.y), light)
 	if s.edge != nil && s.edge.Side <= play.Right {
-		left := 0
-		if s.edge.Kind == play.PeekLeft || s.edge.Kind == play.InsideRight {
-			left = play.W / 2
-		}
+		left := play.CropX(s.scene.Kind)
 		frame = frame.SubImage(image.Rect(left, 0, left+play.W/2, play.H)).(*image.RGBA)
 	}
 	if len(s.actors) == 1 {
@@ -775,7 +907,26 @@ func (p *pet) stopJump() {
 	p.draw(0, false)
 }
 
+func (p *pet) stopTap() {
+	if len(p.tap) > 0 {
+		p.tap = nil
+		u("SetTimer", p.hwnd, 1, 140, 0)
+		p.draw(0, false)
+	}
+}
+func (p *pet) react(at pt) {
+	p.stopJump()
+	p.step, p.wait = 0, 0
+	p.seq = nil
+	dx := float64(at.x-p.pos.x)/float64(p.w) - .5
+	dy := .5 - float64(at.y-p.pos.y)/float64(p.h)
+	p.tapLeft = dx < 0
+	p.tap = frames[p.idx].Tap(filepath.Join(packsRoot, names[p.idx]), play.TapChoice(dx, dy, rand.IntN(2)))
+	p.redraw()
+	u("SetTimer", p.hwnd, 1, 40, 0)
+}
 func (p *pet) play(i int) {
+	p.stopTap()
 	p.step = 0
 	p.wait = 0
 	p.nap = i == 3
@@ -805,6 +956,15 @@ func (p *pet) play(i int) {
 }
 func (p *pet) tick() {
 	if !p.shown {
+		return
+	}
+	if len(p.tap) > 0 {
+		if len(p.tap) == 1 {
+			p.stopTap()
+		} else {
+			p.tap = p.tap[1:]
+			p.redraw()
+		}
 		return
 	}
 	if p.jumpFrame > 0 {
@@ -996,15 +1156,27 @@ func (p *pet) menu() {
 	for i, name := range []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"} {
 		add(actionsMenu, uintptr(i+1), name, false)
 	}
+	screens := group(m, "屏幕边缘")
+	for i, a := range screenEdges {
+		add(screens, uintptr(3100+i), a.label, false)
+	}
 	windows := group(m, "窗口互动")
-	for j, name := range []string{"窗口内侧", "窗口外侧"} {
-		sub := group(windows, name)
-		for i := 0; i < len(edges)/2; i++ {
-			n := j*len(edges)/2 + i
-			add(sub, uintptr(80+n), edges[n].label, false)
+	inside, outside := group(windows, "窗口内侧"), group(windows, "窗口外侧")
+	for i, a := range edges {
+		sub := outside
+		if a.Inside {
+			sub = inside
+		}
+		add(sub, uintptr(3000+i), a.label, false)
+	}
+	if len(actors) == 2 {
+		for j, sub := range []uintptr{screens, inside, outside} {
+			for i, a := range pushes(j < 2) {
+				add(sub, uintptr(3200+j*2+i), a.label, false)
+			}
 		}
 	}
-	add(windows, 60, "拖到窗口边缘吸附", !options.SnapOff)
+	add(windows, 60, "拖到窗口或屏幕边缘吸附", !options.SnapOff)
 	sportTitle := "窗口运动 · 单人"
 	title := "游乐场 · 单人"
 	labels := [play.PeekLeft]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "", "花园躲猫猫", "太极拳", "八极拳"}
@@ -1056,6 +1228,9 @@ func (p *pet) menu() {
 		add(positions, uintptr(94+i), name, height != nil && *height == float64(i)/2 || height == nil && i == 2)
 	}
 	if current != nil && current.movable() {
+		if len(current.actors) == 2 {
+			add(m, 98, "交换分工", false)
+		}
 		add(m, 97, "结束互动", false)
 	}
 	strategies := group(m, "随机编排 · "+modeNames[options.Mode])
@@ -1093,6 +1268,14 @@ func (p *pet) menu() {
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	if cmd == 98 && current != nil && len(current.actors) == 2 {
+		s := current
+		if s.edge != nil {
+			s.edge.impact = false
+		}
+		startShow([]*pet{s.actors[1], s.actors[0]}, s.scene.Code(), s.edge, false, true)
+		return
+	}
 	if cmd >= 94 && cmd <= 96 {
 		ratio := float64(cmd-94) / 2
 		options.Position.Height = &ratio
@@ -1126,8 +1309,30 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 		startGame(actors, int(cmd)-2000, false)
 		return
 	}
-	if cmd >= 80 && cmd < 80+uintptr(len(edges)) {
-		if a := findEdge(p, edges[cmd-80:cmd-79], nil, true); a != nil {
+	if cmd >= 3200 && cmd < 3206 && len(actors) == 2 {
+		i := int(cmd) - 3200
+		k := pushes(i < 4)[i%2]
+		var edge *target
+		if i < 2 {
+			edge = findDisplay(p, []activity{k}, nil, true)
+		} else {
+			edge = findEdge(p, []activity{k}, nil, true)
+		}
+		if edge == nil {
+			notice("此边缘没有足够的可见空间。")
+			return
+		}
+		begin(actors, k.Kind, edge, false)
+		return
+	}
+	if cmd >= 3100 && cmd < 3100+uintptr(len(screenEdges)) {
+		if a := findDisplay(p, screenEdges[cmd-3100:cmd-3099], nil, true); a != nil {
+			begin(actors, a.Kind, a, false)
+		}
+		return
+	}
+	if cmd >= 3000 && cmd < 3000+uintptr(len(edges)) {
+		if a := findEdge(p, edges[cmd-3000:cmd-2999], nil, true); a != nil {
 			begin(actors, a.Kind, a, false)
 		} else {
 			notice("此边缘没有足够的可见空间。全屏时请选择窗口内侧。")
@@ -1239,6 +1444,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x201:
+			p.stopTap()
 			schedule()
 			if current != nil && current.actors[0] == p && current.edge == nil && !current.movable() {
 				current.leave()
@@ -1326,6 +1532,8 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					if p.nap {
 						p.nap = false
 						p.seq = []int{1, 0}
+					} else if rand.IntN(2) == 0 {
+						p.react(anchor)
 					} else {
 						p.play(1)
 					}

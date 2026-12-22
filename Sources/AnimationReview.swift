@@ -11,10 +11,10 @@ final class AnimationReview: NSWindow {
       (10, "窗口外侧 · 左侧探头"), (11, "窗口外侧 · 右侧探头"),
       (21, "窗口内侧 · 左侧探头"), (22, "窗口内侧 · 右侧探头"),
       (12, "下沿挖宝"), (13, "靠窗睡觉"), (23, "吊床睡觉"),
-      (14, "悬挂秋千"), (24, "支架秋千"),
+      (14, "悬挂秋千"), (24, "支架秋千"), (31, "推悬挂秋千"), (32, "推支架秋千"),
       (15, "踩云退场"), (16, "滑板车退场"), (17, "花丛退场"),
-    ] + Duet.extras.map { ($0.code, $0.title) }
-  static var count: Int { scenes.count + Pet.actions.count }
+    ] + Rim.stars.map { ($0.kind, "屏幕 · " + $0.label) } + Duet.extras.map { ($0.code, $0.title) }
+  static var count: Int { scenes.count + Pet.actions.count + TapReaction.names.count * 2 }
   static func wrapped(_ i: Int) -> Int { (i % count + count) % count }
   private let canvas = NSImageView()
   private let caption = NSTextField(labelWithString: "")
@@ -67,8 +67,10 @@ final class AnimationReview: NSWindow {
       NSColor(srgbRed: 0.89, green: 0.94, blue: 0.95, alpha: 1).cgColor
     caption.font = .systemFont(ofSize: 16, weight: .semibold)
     caption.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    actor.segmentCount = 3
-    for (i, text) in ["双人", "单人 1", "单人 2"].enumerated() { actor.setLabel(text, forSegment: i) }
+    actor.segmentCount = 4
+    for (i, text) in ["双人", "换位", "单人 1", "单人 2"].enumerated() {
+      actor.setLabel(text, forSegment: i)
+    }
     actor.target = self
     actor.action = #selector(replay)
     slow.target = self
@@ -125,6 +127,10 @@ final class AnimationReview: NSWindow {
     team = actors
     actor.isHidden = team.count == 1
     actor.selectedSegment = 0
+    if team.count == 2 {
+      actor.setToolTip("\(team[0].name) 先 · \(team[1].name) 后", forSegment: 0)
+      actor.setToolTip("\(team[1].name) 先 · \(team[0].name) 后", forSegment: 1)
+    }
     if let kind, let initial = Self.scenes.firstIndex(where: { $0.kind == kind }) {
       index = initial
     }
@@ -156,7 +162,12 @@ final class AnimationReview: NSWindow {
   }
 
   private var cast: [Pack] {
-    actor.selectedSegment > 0 ? [team[actor.selectedSegment - 1]] : team
+    guard team.count == 2 else { return team }
+    switch actor.selectedSegment {
+    case 1: return Array(team.reversed())
+    case 2, 3: return [team[actor.selectedSegment - 2]]
+    default: return team
+    }
   }
 
   @objc private func replay() { playFrom(nil) }
@@ -184,7 +195,13 @@ final class AnimationReview: NSWindow {
     seekTarget = markedFrame
     paused = markedFrame != nil
     let daily = index - Self.scenes.count
-    let name = daily >= 0 ? "日常 · " + Pet.actions[daily] : Self.scenes[index].label
+    let name: String
+    if daily >= Pet.actions.count {
+      let tap = daily - Pet.actions.count
+      name = (tap % 2 == 0 ? "点左 · " : "点右 · ") + TapReaction.names[tap / 2]
+    } else {
+      name = daily >= 0 ? "日常 · " + Pet.actions[daily] : Self.scenes[index].label
+    }
     caption.stringValue = "\(index+1) / \(Self.count)    \(name)"
     refreshNote()
     if daily < 0 {
@@ -305,7 +322,14 @@ final class AnimationReview: NSWindow {
         t -= duration
       }
     }
-    let pictures = cast.map { pose.image($0.frames, facing: facing, jump: $0.jump) }
+    let pictures = cast.map { pack -> NSImage in
+      if action >= Pet.actions.count {
+        let tap = action - Pet.actions.count
+        let extra = TapReaction(kind: tap / 2, facing: tap % 2 == 0 ? -1 : 1)
+        return extra.image(pack, time.truncatingRemainder(dividingBy: TapReaction.duration + 0.3))
+      }
+      return pose.image(pack.frames, facing: facing, jump: pack.jump)
+    }
     let size: CGFloat = action == 4 ? 200 : 372
     return NSImage(size: NSSize(width: 864, height: 576), flipped: false) { _ in
       for (i, image) in pictures.enumerated() {
@@ -418,7 +442,8 @@ final class AnimationReview: NSWindow {
 
 func verifyAnimationReview() {
   let kinds = AnimationReview.scenes.map(\.kind)
-  precondition(kinds.sorted() == Array(0..<27) + Array(100...114) + Array(118...124))
+  precondition(
+    kinds.sorted() == Array(0..<33) + Array(100...114) + Array(118...124) + Array(127...130))
   precondition(AnimationReview.wrapped(-1) == AnimationReview.count - 1)
   precondition(AnimationReview.wrapped(AnimationReview.count) == 0)
   for n in Pet.actions.indices where DailyMotion(rawValue: n) == nil {

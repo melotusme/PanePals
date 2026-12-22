@@ -34,7 +34,20 @@ struct Rim {
     ]
     return poses.map { Rim(side: $0.0, inside: inside, kind: $0.1, label: $0.2) }
   }
-  static let all = choices(true) + choices(false)
+  static let stars: [Rim] = [
+    Rim(side: .left, inside: true, kind: 27, label: "左侧点星"),
+    Rim(side: .right, inside: true, kind: 28, label: "右侧点星"),
+    Rim(side: .top, inside: true, kind: 29, label: "上沿吊云摘星"),
+    Rim(side: .bottom, inside: true, kind: 30, label: "下沿跃过滚星"),
+  ]
+  static func pushes(_ inside: Bool) -> [Rim] {
+    [
+      Rim(side: .top, inside: inside, kind: inside ? 31 : 32, label: "上沿 · 帮忙推秋千"),
+      Rim(side: .bottom, inside: inside, kind: inside ? 32 : 31, label: "下沿 · 帮忙推秋千"),
+    ]
+  }
+  static let screen = stars + choices(true)
+  static let all = screen + choices(false)
   func frame(_ host: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat) -> CGRect? {
     let clip = host.intersection(work)
     guard !clip.isEmpty, (0...1).contains(fraction) else { return nil }
@@ -99,6 +112,19 @@ struct HostWindow {
   let id: CGWindowID
   let pid: pid_t
   let rect, work: CGRect
+  var display: CGDirectDisplayID? = nil
+  static var displays: [HostWindow] {
+    NSScreen.screens.compactMap { screen in
+      guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+      else { return nil }
+      let area = screen.visibleFrame
+      return HostWindow(id: 0, pid: 0, rect: area, work: area, display: id.uint32Value)
+    }
+  }
+  func refreshed() -> HostWindow? {
+    if let display { return Self.displays.first { $0.display == display } }
+    return Self.visible().first { $0.id == id && $0.pid == pid }
+  }
   static func visible() -> [HostWindow] {
     guard let origin = NSScreen.screens.first?.frame.maxY,
       let rows = CGWindowListCopyWindowInfo(
@@ -131,6 +157,50 @@ struct DockTarget {
   let impact: Bool
   func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
     rim.frame(window.rect, in: window.work, height: pet.panel.frame.height, fraction: fraction)
+  }
+  // Work-area edges remain available on a bare desktop. A drop in the
+  // menu bar or Dock is projected back to the nearest usable pixel.
+  static func screen(_ pet: Pet, rims: [Rim], drop: CGPoint? = nil, pin: Bool = true) -> DockTarget?
+  {
+    let box = pet.panel.frame
+    let at = drop ?? CGPoint(x: box.midX, y: box.midY)
+    let screens = HostWindow.displays
+    guard
+      let host = screens.first(where: { $0.work.contains(at) })
+        ?? screens.max(by: { $0.work.intersection(box).area < $1.work.intersection(box).area }),
+      drop == nil || host.work.intersects(box) || host.work.contains(at)
+    else { return nil }
+    return screenTarget(host, rims: rims, box: box, point: at, dragging: drop != nil, pin: pin)
+  }
+  static func screenTarget(
+    _ host: HostWindow, rims: [Rim], box: CGRect, point: CGPoint, dragging: Bool, pin: Bool
+  ) -> DockTarget? {
+    let r = host.work
+    guard !r.isEmpty else { return nil }
+    let at = CGPoint(x: min(r.maxX, max(r.minX, point.x)), y: min(r.maxY, max(r.minY, point.y)))
+    var best: DockTarget?
+    var closest = CGFloat.infinity
+    let tolerance = max(18, min(56, box.height * 0.16))
+    for rim in rims where rim.inside && !rim.court {
+      let f = rim.vertical ? (at.y - r.minY) / r.height : (at.x - r.minX) / r.width
+      guard rim.frame(r, in: r, height: box.height, fraction: f) != nil else { continue }
+      let pointer: CGFloat
+      switch rim.side {
+      case .left: pointer = at.x - r.minX
+      case .right: pointer = r.maxX - at.x
+      case .top: pointer = r.maxY - at.y
+      case .bottom: pointer = at.y - r.minY
+      }
+      let distance = rim.distance(at, box, r)
+      // At corners prefer the pointer edge over a trailing foot.
+      let score = pointer <= tolerance ? pointer : tolerance + distance
+      guard !dragging || (distance <= tolerance && score < closest) else { continue }
+      let target = DockTarget(host: host, rim: rim, fraction: f, pinned: pin, impact: dragging)
+      if !dragging { return target }
+      best = target
+      closest = score
+    }
+    return best
   }
   static func find(_ pet: Pet, rims: [Rim], drop: NSPoint? = nil, pin: Bool = false) -> DockTarget?
   {
@@ -182,6 +252,23 @@ final class SnapHint: NSView {
     defer: false)
   var rim: Rim?
   var invitation: String?
+  private weak var guest: Pet?
+  private weak var host: Pet?
+  private var screenEdge = false
+  private func clearLight() {
+    host?.light = 0
+    guest?.light = 0
+    guest = nil
+    host = nil
+  }
+  private func illuminate() {
+    guard let host else { return }
+    let phase = ProcessInfo.processInfo.systemUptime * 9
+    let strength =
+      NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.26 : 0.32 + 0.22 * sin(phase)
+    host.light = strength
+    guest?.light = strength
+  }
   var timer: Timer?
   init() {
     super.init(frame: .zero)
@@ -200,19 +287,36 @@ final class SnapHint: NSView {
       hide()
       return
     }
+    clearLight()
+    screenEdge = target.host.display != nil
     rim = target.rim
     invitation = nil
     present(rect)
   }
-  func invite(_ match: Encounter) {
+  func invite(_ match: Encounter, guest: Pet) {
+    self.host = match.host
+    self.guest = guest
+    illuminate()
     rim = nil
     invitation = "松手 · " + match.duet.title
-    present(match.box)
+    if [0, 31, 32].contains(match.duet.code) {
+      let rider = match.swapped ? guest : match.host
+      invitation = "松手 · " + String(packs[rider.index].name.prefix(7)) + " 坐秋千"
+    }
+    // Keep the text above the silhouettes, never fill the target rectangle.
+    let width = min(235, max(140, CGFloat(invitation!.count) * 14 + 14))
+    let work =
+      NSScreen.screens.first { $0.frame.contains(CGPoint(x: match.box.midX, y: match.box.midY)) }?
+      .visibleFrame ?? match.host.boundsOnScreen
+    let x = max(work.minX, min(work.maxX - width, match.box.midX - width / 2))
+    let y = match.box.maxY + 32 <= work.maxY ? match.box.maxY : max(work.minY, match.box.minY - 32)
+    present(CGRect(x: x, y: y, width: width, height: 32))
   }
   private func present(_ rect: CGRect) {
     panel.setFrame(rect, display: false)
     if timer == nil {
       let t = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+        self?.illuminate()
         self?.needsDisplay = true
       }
       RunLoop.main.add(t, forMode: .common)
@@ -222,6 +326,7 @@ final class SnapHint: NSView {
     needsDisplay = true
   }
   func hide() {
+    clearLight()
     timer?.invalidate()
     timer = nil
     panel.orderOut(nil)
@@ -239,13 +344,14 @@ final class SnapHint: NSView {
       (rim?.inside ?? true)
       ? NSColor(srgbRed: 0.13, green: 0.92, blue: 0.78, alpha: 1)
       : NSColor(srgbRed: 1, green: 0.73, blue: 0.26, alpha: 1)
-    let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 15, yRadius: 15)
-    accent.withAlphaComponent(0.08 + 0.06 * pulse).setFill()
-    outline.fill()
-    accent.withAlphaComponent(0.8).setStroke()
-    outline.lineWidth = 2
-    outline.stroke()
     if let rim {
+      let outline = NSBezierPath(
+        roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 15, yRadius: 15)
+      accent.withAlphaComponent(0.08 + 0.06 * pulse).setFill()
+      outline.fill()
+      accent.withAlphaComponent(0.8).setStroke()
+      outline.lineWidth = 2
+      outline.stroke()
       let rail: NSRect
       if rim.vertical {
         rail = NSRect(
@@ -263,7 +369,9 @@ final class SnapHint: NSView {
       NSBezierPath(ovalIn: NSRect(x: rail.midX - r, y: rail.midY - r, width: r * 2, height: r * 2))
         .fill()
     }
-    let label = invitation ?? ((rim?.inside == true ? "内侧 · " : "外侧 · ") + (rim?.label ?? ""))
+    let label =
+      invitation
+      ?? ((screenEdge ? "屏幕 · " : (rim?.inside == true ? "内侧 · " : "外侧 · ")) + (rim?.label ?? ""))
     let font = NSFont.systemFont(
       ofSize: min(13, (bounds.width - 12) / CGFloat(label.count)), weight: .semibold)
     let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
@@ -329,6 +437,11 @@ final class Director {
   func random(_ team: [Pet], auto: Bool) {
     guard let pet = team.first else { return }
     if mode == 4 || Int.random(in: 0..<3) == 0 {
+      if Bool.random(), let target = DockTarget.screen(pet, rims: Rim.screen.shuffled(), pin: false)
+      {
+        controller.playground.play(target.rim.kind, team, target: target, automated: auto)
+        return
+      }
       let pool = Rim.all + Rim.sports.map { Rim.sport($0) }
       let first = edges.draw(0..<pool.count)
       var order = pool
@@ -361,7 +474,8 @@ final class Director {
     }
     host.gesture.cancel(host)
     stage.play(
-      match.duet.code, [host, guest], target: match.dock, joining: true,
+      match.duet.code, match.swapped ? [guest, host] : [host, guest], target: match.dock,
+      joining: true,
       keepStage: continuing)
     if stage.playing {
       invitations.accept(match.source)
@@ -373,7 +487,7 @@ final class Director {
   func preview(_ pet: Pet, at point: NSPoint) {
     if let match = Encounter.find(pet, at: point, in: invitations) {
       candidate = nil
-      hint.invite(match)
+      hint.invite(match, guest: pet)
       return
     }
     guard snap else {
@@ -381,7 +495,9 @@ final class Director {
       return
     }
     if order.isEmpty { order = Rim.all.shuffled() }
-    candidate = DockTarget.find(pet, rims: order, drop: point, pin: true)
+    candidate =
+      DockTarget.screen(pet, rims: order, drop: point)
+      ?? DockTarget.find(pet, rims: order, drop: point, pin: true)
     hint.show(candidate, pet)
   }
   func cancel() {
@@ -400,10 +516,23 @@ final class Director {
   }
   func add(_ menu: NSMenu, _ team: [Pet]) {
     guard let first = team.first else { return }
+    let screens = menu.group("屏幕边缘")
+    for rim in Rim.screen + (team.count == 2 ? Rim.pushes(true) : []) {
+      screens.addItem(
+        Item(rim.label) {
+          if let edge = DockTarget.screen(first, rims: [rim]) {
+            controller.playground.play(rim.kind, team, target: edge)
+          } else {
+            alert("无法放置动作", "当前屏幕的可用区域太小。")
+          }
+        })
+    }
     let windows = menu.group("窗口互动")
     for inside in [true, false] {
       let actions = windows.group(inside ? "窗口内侧" : "窗口外侧")
-      for rim in Rim.choices(inside) {
+      for rim in Rim.choices(inside) + (inside ? Rim.stars : [])
+        + (team.count == 2 ? Rim.pushes(inside) : [])
+      {
         actions.addItem(
           Item(rim.label) {
             if let target = DockTarget.find(first, rims: [rim], pin: true) {
@@ -415,7 +544,7 @@ final class Director {
       }
     }
     windows.addItem(.separator())
-    windows.addItem(Item("拖到窗口边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
+    windows.addItem(Item("拖到窗口或屏幕边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
     let games = menu.group(team.count == 2 ? "窗口运动 · 双人" : "窗口运动 · 单人")
     for (k, name) in zip(Rim.sports, Rim.sportNames) {
       games.addItem(Item(name) { self.game(k, team) })
@@ -443,7 +572,21 @@ final class Director {
 func verifyRims() {
   let work = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
   let host = CGRect(x: -1500, y: 260, width: 960, height: 540)
-  for rim in Rim.all {
+  let display = HostWindow(id: 0, pid: 0, rect: work, work: work, display: 1)
+  for rim in Rim.screen {
+    let b = rim.frame(work, in: work, height: 172, fraction: 0.5)!
+    var pt = CGPoint(x: b.midX, y: b.midY)
+    switch rim.side {
+    case .left: pt.x = work.minX
+    case .right: pt.x = work.maxX
+    case .bottom: pt.y = work.minY - 12
+    case .top: pt.y = work.maxY + 12
+    }
+    let match = DockTarget.screenTarget(
+      display, rims: Rim.screen, box: b, point: pt, dragging: true, pin: true)
+    precondition(match?.rim.side == rim.side && match?.host.display == 1 && match?.pinned == true)
+  }
+  for rim in Rim.all + Rim.pushes(true) + Rim.pushes(false) {
     precondition((rim.frame(work, in: work, height: 172, fraction: 0.5) != nil) == rim.inside)
     for f: CGFloat in [0, 0.5, 1] {
       let b = rim.frame(host, in: work, height: 172, fraction: f)!

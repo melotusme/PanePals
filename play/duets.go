@@ -20,6 +20,10 @@ func cuts(kind int, first, second string) []Duet {
 }
 
 var Duets = map[int][]Duet{
+	StarLeft:    cuts(StarLeft, "左侧 · 一起点星", "左侧 · 轮流点星"),
+	StarRight:   cuts(StarRight, "右侧 · 一起点星", "右侧 · 轮流点星"),
+	StarTop:     cuts(StarTop, "上沿 · 一起摘星", "上沿 · 轮流摘星"),
+	StarBottom:  cuts(StarBottom, "下沿 · 一起跃星", "下沿 · 轮流跃星"),
 	IdleMeeting: {{HighFive, "碰个掌"}, {Forehead, "碰额头笑倒"}, {alternateCut + Swing, "并排荡秋千"}, {Swing, "帮忙推秋千"}, {alternateCut + Bounce, "轮流弹跳"}, {Kite, "一起放风筝"}, {Bag, "互丢沙包"}, {Hide, "轮流躲猫猫"}},
 	Swing:       cuts(Swing, "并排荡秋千", "帮忙推秋千"),
 	Slide:       cuts(Slide, "追着滑下来", "排队滑滑梯"),
@@ -38,8 +42,8 @@ var Duets = map[int][]Duet{
 	Treasure:    cuts(Treasure, "合力寻宝", "轮流挖宝"),
 	NapTop:      cuts(NapTop, "一起打盹", "接力入睡"),
 	Hammock:     cuts(Hammock, "同步摇吊床", "错拍摇吊床"),
-	Hang:        {{alternateCut + Hang, "双座悬挂秋千"}, {Swing, "帮忙推秋千"}, {Hang, "同坐悬挂秋千"}},
-	SwingStand:  {{alternateCut + SwingStand, "双座支架秋千"}, {Swing, "帮忙推秋千"}, {SwingStand, "同坐支架秋千"}},
+	Hang:        {{alternateCut + Hang, "双座悬挂秋千"}, {PushHang, "推悬挂秋千"}, {Hang, "同坐悬挂秋千"}},
+	SwingStand:  {{alternateCut + SwingStand, "双座支架秋千"}, {PushStand, "推支架秋千"}, {SwingStand, "同坐支架秋千"}},
 	Badminton:   cuts(Badminton, "双球对打", "羽毛球回合"),
 	Jianzi:      cuts(Jianzi, "双毽换边", "对踢毽子"),
 	Football:    cuts(Football, "双球互传", "踢球接力"),
@@ -138,4 +142,11 @@ func reaction(c *gg.Context, kind, n int) {
 	c.SetHexColor("#B74C44")
 	c.SetLineWidth(3)
 	c.Stroke()
+}
+
+func (s *Stage) Code() int {
+	if s.alternate {
+		return s.Kind + alternateCut
+	}
+	return s.Kind
 }

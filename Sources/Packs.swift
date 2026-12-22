@@ -8,6 +8,7 @@ struct Pack {
   let dir: URL?
   let frames: [NSImage]
   let jump: JumpPoses
+  let taps: TapLibrary
   var companion: Bool {
     guard let dir else { return false }
     return Self.file(dir, "spritesheet.webp", limit: 16 << 20) != nil
@@ -43,7 +44,9 @@ struct Pack {
       else { return nil }
       frames.append(NSImage(cgImage: cg, size: .zero))
     }
-    return Pack(id: info.id, name: info.displayName, dir: dir, frames: frames, jump: JumpPoses(dir: dir))
+    return Pack(
+      id: info.id, name: info.displayName, dir: dir, frames: frames, jump: JumpPoses(dir: dir),
+      taps: TapLibrary(dir))
   }
   static func all(in root: URL) -> [Pack] {
     let dirs =
@@ -62,14 +65,20 @@ struct Pack {
       if pack.jump.frames.count == JumpPoses.count {
         names += (0..<(JumpPoses.count / 8)).map { "hop-\($0).png" }
       }
+      names += TapReaction.names.indices.map { "cel-tap-\($0).png" }.filter {
+        file(dir, $0, limit: 4 << 20) != nil
+      }
       let cels = [
-        "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite", "kitehelp",
+        "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",
+        "kitehelp",
         "tai-a", "tai-b", "tai-c", "tai-d", "baji", "baji-b", "fly", "scoot", "garden",
         "hide", "peek", "outer", "sleep", "hammock", "throw", "windup", "catch",
         "badminton", "overhead", "feather", "football", "greet", "forehead",
       ]
       names += cels.map { "cel-" + $0 + ".png" }.filter { file(dir, $0, limit: 8 << 20) != nil }
-      names += ["slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png"].filter {
+      names += [
+        "slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png",
+      ].filter {
         file(dir, $0, limit: 12 << 20) != nil
       }
     }
