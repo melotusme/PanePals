@@ -6,6 +6,21 @@ func verifyTouches() {
   for _ in 0..<200 { precondition(!press.pressed(.command)) }
   precondition(!press.pressed([.command, .shift]) && !press.pressed([]))
   precondition(press.pressed(.command))
+  let options = TapReaction.choices(0, 0)
+  var chooser = TapSelection(options, at: 0)!
+  precondition(chooser.takeHint(at: 0.05) == nil && chooser.choice == options[0])
+  precondition(chooser.takeHint(at: 0.2)?.1 == 1)
+  for i in 1...10 {
+    let now = Double(i) * 3
+    let next = i % options.count
+    precondition(!press.pressed([]))
+    if press.pressed(.command) { chooser.advance(at: now) }
+    let hint = chooser.takeHint(at: now)
+    precondition(hint?.0 == options[next] && hint?.1 == next + 1)
+    // A local key event and a subsequent poll must count as a single press.
+    precondition(!press.pressed(.command) && chooser.takeHint(at: now + 0.01) == nil)
+    precondition(chooser.takeHint(at: now + 2) == nil && chooser.choice == options[next])
+  }
   let sprout = Pack.load(Bundle.main.resourceURL!.appendingPathComponent("sprout"))!
   let touch = TouchInteraction()
   precondition(touch.opaque(CGPoint(x: 192, y: 220), in: sprout.frames[0]))

@@ -13,6 +13,30 @@ final class TapLibrary {
   }
 }
 
+// Selection has no animation clock. Each option produces one static hint
+// and stays selected until the gesture commits it or leaves the target.
+struct TapSelection {
+  private let options: [TapReaction]
+  private var index = 0
+  private var hintAt: Double?
+
+  init?(_ options: [TapReaction], at now: Double) {
+    guard !options.isEmpty else { return nil }
+    self.options = options
+    hintAt = now + 0.14
+  }
+  var choice: TapReaction { options[index] }
+  mutating func advance(at now: Double) {
+    index = (index + 1) % options.count
+    hintAt = now
+  }
+  mutating func takeHint(at now: Double) -> (TapReaction, Int)? {
+    guard let hintAt, now >= hintAt else { return nil }
+    self.hintAt = nil
+    return (choice, index + 1)
+  }
+}
+
 struct TapReaction: Equatable {
   static let names = ["接星星", "接泡泡", "击掌", "挥手", "踢星星", "拾宝石", "鞠躬", "捂脸躲猫猫"]
   static let fallback = [

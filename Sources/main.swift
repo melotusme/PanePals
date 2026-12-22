@@ -192,13 +192,14 @@ final class Pet: NSImageView {
     image = frames[pose]
     next = time + delay
   }
-  override func mouseDown(with e: NSEvent) { gesture.begin(self, e) }
-  override func mouseDragged(with e: NSEvent) { gesture.move(self) }
+  override func mouseDown(with e: NSEvent) { if drag == nil { gesture.begin(self, e) } }
+  override func mouseDragged(with e: NSEvent) { gesture.move(self, e) }
   override func mouseUp(with e: NSEvent) { gesture.end(self, e) }
   // AppKit can route Control + primary click through the secondary mouse path.
-  override func rightMouseDragged(with e: NSEvent) { if drag != nil { gesture.move(self) } }
-  override func rightMouseUp(with e: NSEvent) { if drag != nil { gesture.end(self, e) } }
+  override func rightMouseDragged(with e: NSEvent) { gesture.move(self, e) }
+  override func rightMouseUp(with e: NSEvent) { gesture.end(self, e) }
   override func rightMouseDown(with e: NSEvent) {
+    guard drag == nil else { return }
     if e.modifierFlags.contains(.control) {
       gesture.begin(self, e)
       return

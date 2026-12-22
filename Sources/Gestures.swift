@@ -43,6 +43,7 @@ enum PetMode: CaseIterable {
 
 final class PetGesture {
   private var mode = PetMode.normal
+  private var secondary = false
   private var members = [Int]()
   private var last = NSPoint.zero
   private var horizontal: Bool?
@@ -82,6 +83,8 @@ final class PetGesture {
   }
 
   func begin(_ pet: Pet, _ event: NSEvent) {
+    // Match AppKit's dispatch path, including Control-clicks routed as right clicks.
+    secondary = event.type == .rightMouseDown
     controller.director.schedule()
     controller.sessions.attach(pet.index)
     mode = PetMode(event.modifierFlags)
@@ -108,7 +111,7 @@ final class PetGesture {
       actor.dailyMotion = nil
       actor.moved = false
       actor.greetAfter = ProcessInfo.processInfo.systemUptime + 2
-      if !actor.nap { actor.image = actor.frames[1] }
+      if !actor.nap { actor.image = actor.frames[reactions.isEmpty ? 1 : 0] }
     }
     if mode == .normal {
       controller.director.hold(pet, flags: event.modifierFlags, taps: reactions)
@@ -126,7 +129,8 @@ final class PetGesture {
     }
   }
 
-  func move(_ pet: Pet) {
+  func move(_ pet: Pet, _ event: NSEvent) {
+    guard event.type == (secondary ? .rightMouseDragged : .leftMouseDragged) else { return }
     guard let origin = pet.drag else { return }
     let point = NSEvent.mouseLocation
     let delta = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
@@ -160,7 +164,7 @@ final class PetGesture {
   }
 
   func end(_ pet: Pet, _ event: NSEvent) {
-    guard pet.drag != nil else { return }
+    guard pet.drag != nil, event.type == (secondary ? .rightMouseUp : .leftMouseUp) else { return }
     defer { if mode == .normal { controller.director.cancel() } }
     let actors = team
     for actor in actors { actor.drag = nil }

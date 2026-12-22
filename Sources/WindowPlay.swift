@@ -272,6 +272,7 @@ final class SnapHint: NSView {
     defer: false)
   var rim: Rim?
   private var caption = ""
+  private var still: NSImage?
   private weak var guest: Pet?
   private weak var host: Pet?
   private func clearLight() {
@@ -307,6 +308,7 @@ final class SnapHint: NSView {
       return
     }
     clearLight()
+    still = nil
     rim = target.rim
     let whereTo = target.host.display != nil ? "屏幕" : (target.rim.inside ? "内侧" : "外侧")
     caption = "\(whereTo) · \(target.rim.label)"
@@ -314,10 +316,13 @@ final class SnapHint: NSView {
     present(rect)
   }
   func tap(_ reaction: TapReaction, pet: Pet, number: Int) {
-    caption = "\(TapReaction.names[reaction.kind])  \(number)/\(TapReaction.names.count)  ⌘ 切换"
+    // A still belongs to the chooser. Only mouseUp may animate the pet.
+    still = reaction.image(packs[pet.index], 0.48)
+    caption = "\(TapReaction.names[reaction.kind])  \(number)/\(TapReaction.names.count)"
     above(pet.panel.frame, pet)
   }
   func invite(_ match: Encounter, guest: Pet) {
+    still = nil
     self.host = match.host
     self.guest = guest
     illuminate()
@@ -335,22 +340,23 @@ final class SnapHint: NSView {
     let work =
       NSScreen.screens.first { $0.frame.contains(CGPoint(x: box.midX, y: box.midY)) }?
       .visibleFrame ?? pet.boundsOnScreen
-    let width = min(work.width, max(170, CGFloat(caption.count) * 14 + 20))
+    let width = min(work.width, still != nil ? 194 : max(170, CGFloat(caption.count) * 14 + 20))
+    let height: CGFloat = still != nil ? 64 : 38
     let x = max(work.minX, min(work.maxX - width, box.midX - width / 2))
-    let y = box.maxY + 38 <= work.maxY ? box.maxY : max(work.minY, box.minY - 38)
-    present(CGRect(x: x, y: y, width: width, height: 38))
+    let y = box.maxY + height <= work.maxY ? box.maxY : max(work.minY, box.minY - height)
+    present(CGRect(x: x, y: y, width: width, height: height))
   }
   private func present(_ rect: CGRect) {
     panel.setFrame(rect, display: false)
-    if timer == nil {
+    if still == nil && timer == nil {
       let t = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
         self?.illuminate()
         self?.needsDisplay = true
       }
       RunLoop.main.add(t, forMode: .common)
       timer = t
-      panel.orderFrontRegardless()
     }
+    if !panel.isVisible { panel.orderFrontRegardless() }
     needsDisplay = true
   }
   func hide() {
@@ -359,12 +365,30 @@ final class SnapHint: NSView {
     timer = nil
     panel.orderOut(nil)
     rim = nil
+    still = nil
     caption = ""
   }
   override func draw(_ dirtyRect: NSRect) {
     guard !caption.isEmpty else { return }
     NSColor.clear.setFill()
     bounds.fill(using: .copy)
+    if let still {
+      NSColor(white: 0.10, alpha: 0.94).setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 4), xRadius: 13, yRadius: 13).fill()
+      still.draw(in: CGRect(x: 8, y: 8, width: 44, height: 48))
+      caption.draw(
+        at: CGPoint(x: 59, y: 33),
+        withAttributes: [
+          .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.white,
+        ])
+      "⌘ 切换 · 松手播放".draw(
+        at: CGPoint(x: 59, y: 13),
+        withAttributes: [
+          .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+          .foregroundColor: NSColor(white: 0.9, alpha: 1),
+        ])
+      return
+    }
     let pulse =
       NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       ? 0.5 : (1 + sin(ProcessInfo.processInfo.systemUptime * 8)) / 2
@@ -499,21 +523,23 @@ final class Director {
   private var encounter: Encounter?
   private var command = CommandPress(down: false)
   private var tracking: Timer?
-  private var taps = [TapReaction]()
-  private var index = 0
-  private var previewStart = 0.0
-  private var frame = -1
-  var selectedTap: TapReaction? { taps.isEmpty ? nil : taps[index] }
+  private var modifierMonitor: Any?
+  private var selection: TapSelection?
+  var selectedTap: TapReaction? { selection?.choice }
 
   func hold(_ pet: Pet, flags: NSEvent.ModifierFlags, taps: [TapReaction] = []) {
     cancel()
     command = CommandPress(down: flags.contains(.command))
-    self.taps = taps
-    index = 0
-    frame = -1
-    previewStart = ProcessInfo.processInfo.systemUptime + 0.14
-    // A nonactivating panel may never receive flagsChanged. Read just the
-    // modifier state during this press, even when the pointer is stationary.
+    selection = TapSelection(taps, at: ProcessInfo.processInfo.systemUptime)
+    // A remote client can deliver down/up in one run-loop pass. Keep both
+    // transitions. Poll as well for nonactivating panels that lack key focus.
+    modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) {
+      [weak self, weak pet] event in
+      if let pet, event.keyCode == 54 || event.keyCode == 55 {
+        self?.update(pet, event.modifierFlags, at: ProcessInfo.processInfo.systemUptime)
+      }
+      return event
+    }
     var releasedAt: Double?
     let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self, weak pet] timer in
       guard let self, let pet else {
@@ -541,10 +567,8 @@ final class Director {
 
   func update(_ pet: Pet, _ flags: NSEvent.ModifierFlags, at now: Double) {
     if command.pressed(flags) {
-      if !taps.isEmpty {
-        index = (index + 1) % taps.count
-        frame = -1
-        previewStart = now
+      if selection != nil {
+        selection?.advance(at: now)
       } else if var match = encounter {
         match.selection.advance()
         encounter = match
@@ -554,13 +578,9 @@ final class Director {
         hint.show(candidate, pet)
       }
     }
-    guard let reaction = selectedTap, now >= previewStart else { return }
-    let elapsed = (now - previewStart).truncatingRemainder(dividingBy: TapReaction.duration)
-    let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 12 : Int(elapsed * 25)
-    guard next != frame else { return }
-    if frame < 0 { hint.tap(reaction, pet: pet, number: index + 1) }
-    frame = next
-    pet.image = reaction.image(packs[pet.index], Double(next) / 25)
+    if let (reaction, number) = selection?.takeHint(at: now) {
+      hint.tap(reaction, pet: pet, number: number)
+    }
   }
 
   func join(_ guest: Pet, at point: NSPoint) -> Bool {
@@ -590,7 +610,7 @@ final class Director {
     return true
   }
   func preview(_ pet: Pet, at point: NSPoint) {
-    taps = []
+    selection = nil
     encounter = Encounter.find(pet, at: point, keeping: encounter)
     if let match = encounter {
       candidate = nil
@@ -605,9 +625,11 @@ final class Director {
     hint.show(candidate, pet)
   }
   func cancel() {
+    if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
+    modifierMonitor = nil
     tracking?.invalidate()
     tracking = nil
-    taps = []
+    selection = nil
     hint.hide()
     encounter = nil
     candidate = nil
