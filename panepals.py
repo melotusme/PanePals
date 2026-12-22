@@ -52,7 +52,7 @@ def terminal_name():
 # Match the two greeting exposure sheets used by the native stage.
 GREETINGS = (
     ("greet", (0,9,16,24,28,34,42,58), (206,104,79,32,-5,76,113,138), (9,10,15,3,16,4,8,2)),
-    ("boop", (0,10,18,25,32,43,50,59), (206,119,68,26,-3,96,75,39), (9,10,11,12,2,17,15,8)),
+    ("forehead", (0,10,18,25,32,43,50,59), (206,119,68,26,-6,96,75,39), (9,10,11,12,2,17,15,8)),
 )
 
 def greeting_drawings(pet, key, fallback, mirror):

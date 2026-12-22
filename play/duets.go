@@ -20,7 +20,7 @@ func cuts(kind int, first, second string) []Duet {
 }
 
 var Duets = map[int][]Duet{
-	IdleMeeting: {{HighFive, "碰个掌"}, {Boop, "碰鼻笑倒"}, {alternateCut + Swing, "并排荡秋千"}, {Swing, "帮忙推秋千"}, {alternateCut + Bounce, "轮流弹跳"}, {Kite, "一起放风筝"}, {Bag, "互丢沙包"}, {Hide, "轮流躲猫猫"}},
+	IdleMeeting: {{HighFive, "碰个掌"}, {Forehead, "碰额头笑倒"}, {alternateCut + Swing, "并排荡秋千"}, {Swing, "帮忙推秋千"}, {alternateCut + Bounce, "轮流弹跳"}, {Kite, "一起放风筝"}, {Bag, "互丢沙包"}, {Hide, "轮流躲猫猫"}},
 	Swing:       cuts(Swing, "并排荡秋千", "帮忙推秋千"),
 	Slide:       cuts(Slide, "追着滑下来", "排队滑滑梯"),
 	Bounce:      cuts(Bounce, "轮流弹跳", "同步弹跳"),
@@ -67,7 +67,7 @@ type greetingPose struct{ tick, gap int }
 
 var greetingStrip = [2][8]greetingPose{
 	{{0, 206}, {9, 104}, {16, 79}, {24, 32}, {28, -5}, {34, 76}, {42, 113}, {58, 138}},
-	{{0, 206}, {10, 119}, {18, 68}, {25, 26}, {32, -3}, {43, 96}, {50, 75}, {59, 39}},
+	{{0, 206}, {10, 119}, {18, 68}, {25, 26}, {32, -6}, {43, 96}, {50, 75}, {59, 39}},
 }
 
 func (s *Stage) greeting(c *gg.Context, t float64) {

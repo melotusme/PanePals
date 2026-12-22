@@ -75,7 +75,7 @@ func TestEncounterCatalogue(t *testing.T) {
 }
 
 func TestGreetingsUseEveryDrawing(t *testing.T) {
-	for _, k := range []int{HighFive, Boop} {
+	for _, k := range []int{HighFive, Forehead} {
 		cast := testCast()
 		for i := range cast {
 			for n := 0; n < 8; n++ {
@@ -117,5 +117,34 @@ func TestJoinKeepsSwingPhase(t *testing.T) {
 				t.Fatal("replayed white snap or faded", choice)
 			}
 		}
+	}
+}
+
+// Scene 26 is also the annotation key. Only the brow should cross
+// the centre line when two drawings meet, in either cast order.
+func TestForeheadContact(t *testing.T) {
+	if Forehead != 26 || Duets[IdleMeeting][1].Code != Forehead || sceneSheets[Forehead][0] != "forehead" {
+		t.Fatal("unexpected greeting or sheet")
+	}
+	cast := testCast()
+	for i := range cast {
+		w := 181 + 24*i
+		art := image.NewRGBA(image.Rect(0, 0, w, 280))
+		draw.Draw(art, image.Rect(0, 0, w-38, 280), image.White, image.Point{}, draw.Src)
+		draw.Draw(art, image.Rect(w-38, 68, w, 88), image.White, image.Point{}, draw.Src)
+		draw.Draw(art, image.Rect(w-38, 112, w-22, 123), image.White, image.Point{}, draw.Src)
+		cast[i][celBase("forehead")+4] = art
+	}
+	for range 2 {
+		s := New(Forehead, cast)
+		f := s.Frame(36. / FPS)
+		// The tight cel is 280 px high, with its soles on stage row 489.
+		stageRow := func(y float64) int { return int(489 - (280-y)*1.19) }
+		for x := W/2 - 10; x <= W/2+10; x++ {
+			if f.RGBAAt(x, stageRow(78)).A < 128 || f.RGBAAt(x, stageRow(117)).A != 0 {
+				t.Fatalf("forehead contact or nose clearance at x=%d", x)
+			}
+		}
+		cast[0], cast[1] = cast[1], cast[0]
 	}
 }

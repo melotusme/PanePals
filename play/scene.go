@@ -37,7 +37,7 @@ const (
 	Hammock
 	SwingStand
 	HighFive
-	Boop
+	Forehead
 	SceneCount
 )
 
@@ -191,7 +191,7 @@ func clamp(t float64) float64 { return min(1, max(0, t)) }
 func ease(t float64) float64  { t = clamp(t); return t * t * (3 - 2*t) }
 func (s *Stage) Duration() float64 {
 	switch s.Kind {
-	case HighFive, Boop:
+	case HighFive, Forehead:
 		return 2.6
 	case Taiji:
 		return taiSeconds
@@ -239,7 +239,7 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 	copy(im.Pix, s.back.Pix)
 	c := gg.NewContextForRGBA(im)
 	switch s.Kind {
-	case HighFive, Boop:
+	case HighFive, Forehead:
 		s.greeting(c, t)
 	case Swing, Slide, Bounce, Hang, SwingStand:
 		s.celRides(im, c, t)
