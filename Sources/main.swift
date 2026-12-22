@@ -65,6 +65,7 @@ final class Pet: NSImageView {
   var queue: [(Int, Double)] = []
   var next: Double = 0, surprise: Double = 0
   let gesture = PetGesture()
+  let touch = TouchInteraction()
   var dailyMotion: DailyMotion?
   private var dailyTick = 0
   var direction = 1
@@ -126,6 +127,7 @@ final class Pet: NSImageView {
     }
   }
   func performAction(_ n: Int) {
+    touch.reset()
     dailyMotion = DailyMotion(rawValue: n)
     dailyTick = 0
     next = 0
@@ -136,8 +138,9 @@ final class Pet: NSImageView {
       direction = panel.frame.midX > boundsOnScreen.midX ? -1 : 1
     }
   }
-  func tick(_ time: Double) {
+  func tick(_ time: Double, pointer: CGPoint?) {
     guard visible, drag == nil, !gesture.animate(self, time) else { return }
+    if touch.tick(self, time, pointer: pointer) { return }
     if controller.director.mode >= 2 && !nap && dailyMotion == nil && queue.count < 2
       && !controller.playground.playing
     {
@@ -247,8 +250,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     bar.menu?.delegate = self
     timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { _ in
       let now = ProcessInfo.processInfo.systemUptime
+      let modifiers = NSEvent.modifierFlags.intersection([.option, .command, .shift, .control])
+      let pointer =
+        modifiers == .option && NSEvent.pressedMouseButtons == 0 ? NSEvent.mouseLocation : nil
+      let target = pointer.flatMap { TouchInteraction.target(self.pets, at: $0) }
+      for pet in self.pets where !self.playground.contains(pet) {
+        pet.tick(now, pointer: target === pet ? pointer : nil)
+      }
       self.director.tick(now, self)
-      for pet in self.pets where !self.playground.contains(pet) { pet.tick(now) }
       self.sessions.follow()
     }
     timer?.tolerance = 0.008
@@ -259,6 +268,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   lazy var updater = Updater()
   func reloadPacks() {
+    director.cancel()
     review?.close()
     playground.stop()
     for pet in pets {
@@ -277,11 +287,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
   func refresh(_ reset: Bool = false) {
+    director.cancel()
     playground.stop()
-    for pet in pets { pet.resize(reset: reset) }
+    for pet in pets {
+      pet.drag = nil
+      pet.resize(reset: reset)
+    }
   }
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
-  func reviewItem(_ active: Int? = nil) -> Item {
+  func reviewItem(_ active: Int? = nil, touches: Bool = false) -> Item {
     let kind = playground.currentKind
     var selected = playground.currentActors
     if selected.isEmpty {
@@ -292,10 +306,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let actors = (selected.isEmpty ? pets : selected).prefix(2)
     let team = actors.map { packs[$0.index] }
-    return Item("快捷预览…") {
+    return Item(touches ? "触碰与彩蛋预览…" : "快捷预览…") {
       guard !team.isEmpty else { return }
       if self.review == nil { self.review = AnimationReview() }
-      self.review?.open(team, startingAt: kind)
+      self.review?.open(team, startingAt: kind, touches: touches)
     }
   }
   func makeMenu(_ active: Int?) -> NSMenu {
@@ -305,6 +319,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     PetGesture.addGuide(menu)
     menu.addItem(.separator())
     menu.addItem(reviewItem(active))
+    menu.addItem(reviewItem(active, touches: true))
     let actions = menu.group("日常动作")
     for (i, name) in Pet.actions.enumerated() {
       actions.addItem(
@@ -409,6 +424,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
 if CommandLine.arguments.contains("--verify") {
   verifyRims()
   verifyEncounters()
+  verifyTouches()
   verifyAnimationReview()
   verifyDailyMotion()
   testSessions()

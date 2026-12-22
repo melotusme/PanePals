@@ -1,6 +1,15 @@
 import Cocoa
 
 extension Pet {
+  // A solo performer on a stage has a hidden desktop panel at its old location.
+  func dragFrame(at point: CGPoint) -> CGRect {
+    var box = panel.frame
+    if controller.playground.contains(self) {
+      box.origin = CGPoint(x: point.x - box.width / 2, y: point.y - box.height / 2)
+    }
+    return box
+  }
+
   func strideFrame(_ step: Int, _ facing: Int) {
     image = DailyMotion.Pose(slot: 9 + step % 6).image(frames, facing: facing)
   }
@@ -23,11 +32,11 @@ enum PetMode: CaseIterable {
   }
   var guide: String {
     switch self {
-    case .normal: return "普通　向点击侧走，随机回应 · 跳跃 · 跟手移动"
+    case .normal: return "普通　按位置回应 · 跳跃 · 跟手移动"
     case .shift: return "⇧ Shift　大步走 · 高跳 · 锁定横向或纵向"
     case .control: return "⌃ Control　挥手 · 画画 · 左右拖动切换姿势"
     case .option: return "⌥ Option　显隐会话 · 展开会话 · 精细移动"
-    case .command: return "⌘ Command　一起走 · 一起跳 · 一起移动"
+    case .command: return "先按 ⌘ 再点　一起走 · 一起跳 · 一起移动"
     }
   }
 }
@@ -41,21 +50,23 @@ final class PetGesture {
   private var pending: DispatchWorkItem?
   private var motion: Motion?
   var jumping: Bool { motion?.steps == 0 }
-  var active: Bool { motion != nil || pending != nil }
+  var active: Bool { motion != nil || pending != nil || response != nil }
+  private var response: (reaction: TapReaction, start: Double)?
   private struct Motion {
     let start: NSPoint
     let time: Double
     let duration: Double
     let dx, height: CGFloat
     let steps: Int
-    let reaction: TapReaction?
   }
 
   static func addGuide(_ menu: NSMenu) {
     let guide = menu.group("鼠标操作")
-    guide.addItem(withTitle: "单击 · 双击 · 拖动", action: nil, keyEquivalent: "")
+    guide.addItem(withTitle: "按住 ⌥ 移到头、脸、手、肚子或脚上", action: nil, keyEquivalent: "")
+    guide.addItem(withTitle: "按住左键预览 · 每按一次 ⌘ 换一个 · 松手播放", action: nil, keyEquivalent: "")
     guide.addItem(withTitle: "拖到搭档身上 · 松手一起玩", action: nil, keyEquivalent: "")
     guide.addItem(.separator())
+    guide.addItem(withTitle: "单击 · 双击 · 拖动", action: nil, keyEquivalent: "")
     for mode in PetMode.allCases {
       guide.addItem(withTitle: mode.guide, action: nil, keyEquivalent: "")
     }
@@ -66,14 +77,21 @@ final class PetGesture {
     pending = nil
     if let motion, motion.height > 0 { pet.panel.setFrameOrigin(motion.start) }
     motion = nil
+    response = nil
+    pet.touch.reset()
   }
 
   func begin(_ pet: Pet, _ event: NSEvent) {
     controller.director.schedule()
-    controller.director.cancel()
     controller.sessions.attach(pet.index)
     mode = PetMode(event.modifierFlags)
-    let point = NSEvent.mouseLocation
+    let point =
+      event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+    let box = pet.panel.frame
+    let reactions =
+      mode == .normal && !pet.nap && event.clickCount == 1
+      ? TapReaction.choices((point.x - box.midX) / box.width, (point.y - box.midY) / box.height)
+      : []
     last = point
     horizontal = nil
     distance = 0
@@ -91,6 +109,9 @@ final class PetGesture {
       actor.moved = false
       actor.greetAfter = ProcessInfo.processInfo.systemUptime + 2
       if !actor.nap { actor.image = actor.frames[1] }
+    }
+    if mode == .normal {
+      controller.director.hold(pet, flags: event.modifierFlags, taps: reactions)
     }
   }
 
@@ -140,10 +161,13 @@ final class PetGesture {
 
   func end(_ pet: Pet, _ event: NSEvent) {
     guard pet.drag != nil else { return }
+    defer { if mode == .normal { controller.director.cancel() } }
     let actors = team
     for actor in actors { actor.drag = nil }
     if pet.moved {
-      if mode == .normal, controller.director.join(pet, at: NSEvent.mouseLocation) { return }
+      let point = NSEvent.mouseLocation
+      if mode == .normal, controller.director.join(pet, at: point) { return }
+      let target = mode == .normal ? controller.director.finishDrop(pet, at: point) : nil
       for actor in actors {
         if mode != .control {
           let f = actor.panel.frame
@@ -159,14 +183,13 @@ final class PetGesture {
           actor.next = ProcessInfo.processInfo.systemUptime + 1.25
         }
       }
-      if mode == .normal { controller.director.dropped(pet, at: NSEvent.mouseLocation) }
+      if let target { controller.playground.play(target.rim.kind, [pet], target: target) }
       return
     }
     let double = event.clickCount > 1
     let point = NSEvent.mouseLocation
     let box = pet.panel.frame
     let dx = (point.x - box.midX) / box.width
-    let dy = (point.y - box.midY) / box.height
     let facing: CGFloat = dx < 0 ? -1 : 1
     if mode == .option {
       pet.image = pet.frames[0]
@@ -192,17 +215,20 @@ final class PetGesture {
         actor.performAction(5)
         continue
       }
-      let extra =
-        mode == .normal && !double && Bool.random()
-        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      let reaction = extra ? TapReaction.pick(dx, dy, variant: Int.random(in: 0...1)) : nil
-      actor.gesture.launch(
-        actor, jump: double, large: mode == .shift, facing: facing, reaction: reaction)
+      if mode == .normal && !double, let tap = controller.director.selectedTap {
+        let now = ProcessInfo.processInfo.systemUptime
+        response = (tap, now)
+        actor.queue = []
+        actor.surprise = max(actor.surprise, now + 5)
+        actor.greetAfter = now + 2
+        _ = animate(actor, now)
+      } else {
+        actor.gesture.launch(actor, jump: double, large: mode == .shift, facing: facing)
+      }
     }
   }
 
-  private func launch(_ pet: Pet, jump: Bool, large: Bool, facing: CGFloat, reaction: TapReaction?)
-  {
+  private func launch(_ pet: Pet, jump: Bool, large: Bool, facing: CGFloat) {
     let f = pet.panel.frame
     let b = pet.boundsOnScreen
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -217,8 +243,7 @@ final class PetGesture {
     motion = Motion(
       start: f.origin, time: ProcessInfo.processInfo.systemUptime,
       duration: jump ? DailyMotion.jump.duration : (large ? 0.86 : 0.56),
-      dx: jump ? 0 : dx, height: jump ? rise : 0, steps: jump ? 0 : (large ? 12 : 6),
-      reaction: reaction)
+      dx: jump ? 0 : dx, height: jump ? rise : 0, steps: jump ? 0 : (large ? 12 : 6))
     pet.direction = facing < 0 ? -1 : 1
   }
 
@@ -227,6 +252,18 @@ final class PetGesture {
   }
 
   func animate(_ pet: Pet, _ now: Double) -> Bool {
+    if let response {
+      let elapsed = now - response.start
+      if elapsed < TapReaction.duration {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        pet.image = response.reaction.image(packs[pet.index], reduced ? 0.48 : elapsed)
+      } else {
+        self.response = nil
+        pet.image = pet.frames[0]
+        pet.next = now + 0.18
+      }
+      return true
+    }
     guard let m = motion else { return false }
     // Leave a brief anticipation pose so a second click can supersede the first step.
     let delay = m.steps == 0 ? 0.0 : 0.1
@@ -242,16 +279,9 @@ final class PetGesture {
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)
     }
     if t >= 1 {
-      if let reaction = m.reaction {
-        let elapsed = now - m.time - delay - m.duration
-        if elapsed < TapReaction.duration {
-          pet.image = reaction.image(packs[pet.index], elapsed)
-          return true
-        }
-      }
       motion = nil
       pet.save()
-      pet.queue = [(m.steps == 0 ? 8 : (m.reaction == nil ? 2 : 0), m.steps == 0 ? 0.72 : 0.18)]
+      pet.queue = [(m.steps == 0 ? 8 : 2, m.steps == 0 ? 0.72 : 0.18)]
       pet.next = 0
     }
     return true

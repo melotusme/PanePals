@@ -13,7 +13,7 @@ final class TapLibrary {
   }
 }
 
-struct TapReaction {
+struct TapReaction: Equatable {
   static let names = ["接星星", "接泡泡", "击掌", "挥手", "踢星星", "拾宝石", "鞠躬", "捂脸躲猫猫"]
   static let fallback = [
     [0, 2, 3, 4, 16, 17, 4, 2], [1, 2, 3, 16, 17, 15, 2, 0], [9, 10, 15, 3, 16, 4, 2, 0],
@@ -24,7 +24,7 @@ struct TapReaction {
   static let duration = 1.04
   let kind, facing: Int
   // Coordinates normalised to the pet bounds, positive y towards the head.
-  static func pick(_ x: CGFloat, _ y: CGFloat, variant: Int) -> TapReaction {
+  static func choices(_ x: CGFloat, _ y: CGFloat) -> [TapReaction] {
     let choices: [Int]
     if hypot(x, y) < 0.12 {
       choices = [7, 3]
@@ -35,7 +35,10 @@ struct TapReaction {
     } else {
       choices = y > 0 ? [1, 2] : [4, 5]
     }
-    return TapReaction(kind: choices[variant], facing: x < 0 ? -1 : 1)
+    // Keep the two closest reactions first, then let the user reach every strip.
+    return (choices + names.indices.filter { !choices.contains($0) }).map {
+      TapReaction(kind: $0, facing: x < 0 ? -1 : 1)
+    }
   }
   func image(_ pack: Pack, _ elapsed: Double) -> NSImage {
     guard elapsed < Self.duration else { return pack.frames[0] }
@@ -45,18 +48,17 @@ struct TapReaction {
     return pose.image(strip.isEmpty ? pack.frames : strip, facing: facing)
   }
   static func verify() {
-    var seen = Set<Int>()
+    let defaults = [[4, 5, 4], [2, 7, 2], [1, 0, 1]]
     for x in -1...1 {
       for y in -1...1 {
-        let pair = [0, 1].map { pick(CGFloat(x) * 0.3, CGFloat(y) * 0.3, variant: $0) }
-        precondition(pair[0].kind != pair[1].kind)
-        for choice in pair {
-          seen.insert(choice.kind)
+        let list = choices(CGFloat(x) * 0.3, CGFloat(y) * 0.3)
+        precondition(list[0].kind == defaults[y + 1][x + 1])
+        precondition(list.count == names.count && Set(list.map(\.kind)) == Set(names.indices))
+        for choice in list {
           precondition(choice.facing == (x < 0 ? -1 : 1))
         }
       }
     }
-    precondition(seen == Set(names.indices))
-    precondition(pick(0, 0.3, variant: 0).kind == 0 && pick(0, -0.3, variant: 0).kind == 5)
+    precondition(choices(0, 0.3)[1].kind == 1 && choices(0, -0.3)[1].kind == 6)
   }
 }

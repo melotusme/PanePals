@@ -9,6 +9,7 @@ struct Pack {
   let frames: [NSImage]
   let jump: JumpPoses
   let taps: TapLibrary
+  let touches: TouchLibrary
   var companion: Bool {
     guard let dir else { return false }
     return Self.file(dir, "spritesheet.webp", limit: 16 << 20) != nil
@@ -46,7 +47,7 @@ struct Pack {
     }
     return Pack(
       id: info.id, name: info.displayName, dir: dir, frames: frames, jump: JumpPoses(dir: dir),
-      taps: TapLibrary(dir))
+      taps: TapLibrary(dir), touches: TouchLibrary(dir))
   }
   static func all(in root: URL) -> [Pack] {
     let dirs =
@@ -67,6 +68,12 @@ struct Pack {
       }
       names += TapReaction.names.indices.map { "cel-tap-\($0).png" }.filter {
         file(dir, $0, limit: 4 << 20) != nil
+      }
+      for action in TouchAction.allCases
+      where action.files.allSatisfy({
+        file(dir, $0, limit: 4 << 20) != nil
+      }) {
+        names += action.files
       }
       let cels = [
         "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",

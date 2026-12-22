@@ -1,0 +1,65 @@
+import Cocoa
+
+func verifyTouches() {
+  var press = CommandPress(down: false)
+  precondition(!press.pressed([]) && press.pressed(.command))
+  for _ in 0..<200 { precondition(!press.pressed(.command)) }
+  precondition(!press.pressed([.command, .shift]) && !press.pressed([]))
+  precondition(press.pressed(.command))
+  let sprout = Pack.load(Bundle.main.resourceURL!.appendingPathComponent("sprout"))!
+  let touch = TouchInteraction()
+  precondition(touch.opaque(CGPoint(x: 192, y: 220), in: sprout.frames[0]))
+  precondition(!touch.opaque(CGPoint(x: 4, y: 4), in: sprout.frames[0]))
+  precondition(!touch.opaque(CGPoint(x: 135, y: 15), in: sprout.frames[0]))
+  precondition(touch.opaque(CGPoint(x: 135, y: 343), in: sprout.frames[0]))
+
+  let probes: [(TouchAction, CGFloat, CGFloat)] = [
+    (.head, 192, 56), (.eyes, 162, 154), (.nose, 191, 184), (.cheek, 135, 192),
+    (.hand, 124, 331), (.hand, 258, 341), (.chest, 192, 255), (.belly, 193, 320), (.foot, 125, 377),
+  ]
+  for (action, x, y) in probes {
+    let point = CGPoint(x: x, y: y)
+    precondition(TouchAction.hit(point, sprout: false) == action)
+    var input = TouchInput()
+    precondition(input.sample(point, hit: action, at: 0) == nil)
+    precondition(input.sample(point, hit: action, at: 0.1)?.action == action)
+    precondition(input.sample(point, hit: action, at: 4) == nil)
+  }
+  var strokes = TouchInput()
+  for x in [130, 160, 190, 226, 252, 220] {
+    _ = strokes.sample(CGPoint(x: x, y: 85), hit: .head, at: 0.1)
+  }
+  precondition(strokes.sample(CGPoint(x: 163, y: 90), hit: .head, at: 0.4)?.action == .flowers)
+  var hands = TouchInput()
+  let left = CGPoint(x: 130, y: 330)
+  let right = CGPoint(x: 250, y: 330)
+  _ = hands.sample(left, hit: .hand, at: 0)
+  precondition(hands.sample(left, hit: .hand, at: 0.1)?.left == true)
+  _ = hands.sample(right, hit: .hand, at: 0.3)
+  precondition(hands.sample(right, hit: .hand, at: 0.4)?.action == .drawing)
+  for direction: CGFloat in [-1, 1] {
+    var loop = TouchInput()
+    var count = 0
+    for i in 0...36 {
+      let a = direction * CGFloat(i) * .pi / 18
+      let p = CGPoint(x: 192 + 78 * cos(a), y: 200 + 78 * sin(a))
+      if loop.sample(p, hit: TouchAction.hit(p, sprout: false), at: Double(i) * 0.04)?.action
+        == .orbit
+      {
+        count += 1
+      }
+    }
+    precondition(count == 1)
+  }
+  for action in TouchAction.allCases {
+    precondition(action.holds.allSatisfy { $0 > 0 })
+    precondition(action.files.count * 8 == action.holds.count)
+    precondition(action.holds.count == action.fallback.count)
+    for reduced in [true, false] {
+      let frames = (0..<action.holds.reduce(0, +)).map {
+        action.frame(at: (Double($0) + 0.01) / 25, reduced: reduced)
+      }
+      precondition(Set(frames).count == (reduced ? 1 : action.holds.count))
+    }
+  }
+}

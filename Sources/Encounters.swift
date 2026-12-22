@@ -19,30 +19,22 @@ struct Duet: Decodable {
   static func base(_ code: Int) -> Int { code >= 100 ? code - 100 : code }
 }
 
-// Looking at an invitation never consumes it. Rotate only after a drop,
-// independently for each host activity, whichever character was dragged.
-struct Invitations {
-  private var next = [Int: Int]()
-  func peek(_ source: Int) -> Duet? {
-    guard let choices = Duet.choices[source], !choices.isEmpty else { return nil }
-    return choices[next[source, default: 0] % choices.count]
-  }
-  func swapped(_ source: Int) -> Bool {
-    guard let choices = Duet.choices[source], !choices.isEmpty else { return false }
-    return next[source, default: 0] >= choices.count
-  }
-  mutating func accept(_ source: Int) {
-    guard let choices = Duet.choices[source], !choices.isEmpty else { return }
-    next[source] = (next[source, default: 0] + 1) % (2 * choices.count)
-  }
+// One lap in the original roles, then one with the roles exchanged.
+struct Invitation {
+  let choices: [Duet]
+  private(set) var index = 0
+  var swapped: Bool { index >= choices.count }
+  var duet: Duet { choices[index % choices.count] }
+  mutating func advance() { index = (index + 1) % (2 * choices.count) }
 }
 
 struct Encounter {
   let host: Pet
   let source: Int
   let box: CGRect
-  let swapped: Bool
-  let duet: Duet
+  var selection: Invitation
+  var swapped: Bool { selection.swapped }
+  var duet: Duet { selection.duet }
   let dock: DockTarget?
 
   // A slight brush of the wide transparent margins does not count.
@@ -51,7 +43,7 @@ struct Encounter {
     return body.contains(point) || body.contains(CGPoint(x: guest.midX, y: guest.midY))
   }
 
-  static func find(_ guest: Pet, at point: NSPoint, in invitations: Invitations) -> Encounter? {
+  static func find(_ guest: Pet, at point: NSPoint, keeping prior: Encounter?) -> Encounter? {
     let visible = controller.pets.filter { $0.visible }
     guard visible.count == 2, guest.visible, let host = visible.first(where: { $0 !== guest })
     else { return nil }
@@ -59,15 +51,16 @@ struct Encounter {
     var box = host.panel.frame
     var source = Duet.idle
     var dock: DockTarget?
+    let guestBox = guest.dragFrame(at: point)
     if stage.contains(host) {
       guard stage.currentActors.count == 1, let kind = stage.currentKind,
-        stage.hitSolo(at: point, guest: guest.panel.frame)
+        stage.hitSolo(at: point, guest: guestBox)
       else { return nil }
       source = kind
       box = stage.panel.frame
       dock = stage.currentDock
     } else {
-      guard host.panel.isVisible, overlaps(guest.panel.frame, box, at: point) else { return nil }
+      guard host.panel.isVisible, overlaps(guestBox, box, at: point) else { return nil }
       if host.nap {
         source = 13
       } else if host.dailyMotion == .jump || host.gesture.jumping {
@@ -76,10 +69,11 @@ struct Encounter {
         source = 7
       }
     }
-    guard let duet = invitations.peek(source) else { return nil }
+    guard let choices = Duet.choices[source], !choices.isEmpty else { return nil }
+    let prior = prior.flatMap { $0.host === host && $0.source == source ? $0.selection : nil }
     return Encounter(
-      host: host, source: source, box: box, swapped: invitations.swapped(source), duet: duet,
-      dock: dock)
+      host: host, source: source, box: box,
+      selection: prior ?? Invitation(choices: choices), dock: dock)
   }
 }
 
@@ -89,18 +83,17 @@ func verifyEncounters() {
   precondition(!Encounter.overlaps(side, host, at: CGPoint(x: side.midX, y: side.midY)))
   precondition(Encounter.overlaps(host, host, at: .zero))
   precondition(Encounter.overlaps(side, host, at: CGPoint(x: host.midX, y: host.midY)))
-  var turns = Invitations()
   for k in [Duet.idle] + Array(0...14) + Array(18...24) + Array(27...30) {
     let choices = Duet.choices[k]!
+    var turns = Invitation(choices: choices)
     precondition(choices.count >= 2)
     for reverse in [false, true] {
       for choice in choices {
-        precondition(turns.swapped(k) == reverse)
-        precondition(turns.peek(k)?.code == choice.code && turns.peek(k)?.code == choice.code)
-        turns.accept(k)
+        precondition(turns.swapped == reverse && turns.duet.code == choice.code)
+        turns.advance()
       }
     }
-    precondition(!turns.swapped(k) && turns.peek(k)?.code == choices[0].code)
+    precondition(!turns.swapped && turns.duet.code == choices[0].code)
   }
-  precondition(turns.peek(15) == nil)
+  precondition(Duet.choices[15] == nil)
 }

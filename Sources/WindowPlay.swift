@@ -151,10 +151,30 @@ extension CGRect { fileprivate var area: CGFloat { isNull ? 0 : width * height }
 
 struct DockTarget {
   var host: HostWindow
-  let rim: Rim
+  var rim: Rim
   var fraction: CGFloat
   let pinned: Bool
   let impact: Bool
+  // All actions along one face have identical geometry. Never cycle across
+  // the corner, to the opposite side of the glass or into a different app.
+  var options: [Rim] {
+    (host.display == nil ? Rim.all : Rim.screen).filter {
+      $0.side == rim.side && $0.inside == rim.inside
+    }
+  }
+  func sameEdge(_ other: DockTarget) -> Bool {
+    host.display == other.host.display && host.id == other.host.id && host.pid == other.host.pid
+      && rim.side == other.rim.side && rim.inside == other.rim.inside
+  }
+  mutating func advance() {
+    let choices = options
+    guard let index = choices.firstIndex(where: { $0.kind == rim.kind }) else { return }
+    rim = choices[(index + 1) % choices.count]
+  }
+  static func atPointer(_ pet: Pet, _ point: CGPoint) -> DockTarget? {
+    screen(pet, rims: Rim.screen, drop: point)
+      ?? find(pet, rims: Rim.all, drop: point, pin: true)
+  }
   func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
     rim.frame(window.rect, in: window.work, height: pet.panel.frame.height, fraction: fraction)
   }
@@ -162,7 +182,7 @@ struct DockTarget {
   // menu bar or Dock is projected back to the nearest usable pixel.
   static func screen(_ pet: Pet, rims: [Rim], drop: CGPoint? = nil, pin: Bool = true) -> DockTarget?
   {
-    let box = pet.panel.frame
+    let box = drop.map { pet.dragFrame(at: $0) } ?? pet.panel.frame
     let at = drop ?? CGPoint(x: box.midX, y: box.midY)
     let screens = HostWindow.displays
     guard
@@ -204,7 +224,7 @@ struct DockTarget {
   }
   static func find(_ pet: Pet, rims: [Rim], drop: NSPoint? = nil, pin: Bool = false) -> DockTarget?
   {
-    let box = pet.panel.frame
+    let box = drop.map { pet.dragFrame(at: $0) } ?? pet.panel.frame
     var best: DockTarget?
     var distance = max(18, min(56, box.height * 0.16)) + 0.01
     var covered = [CGRect]()
@@ -251,10 +271,9 @@ final class SnapHint: NSView {
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
   var rim: Rim?
-  var invitation: String?
+  private var caption = ""
   private weak var guest: Pet?
   private weak var host: Pet?
-  private var screenEdge = false
   private func clearLight() {
     host?.light = 0
     guest?.light = 0
@@ -288,29 +307,38 @@ final class SnapHint: NSView {
       return
     }
     clearLight()
-    screenEdge = target.host.display != nil
     rim = target.rim
-    invitation = nil
+    let whereTo = target.host.display != nil ? "屏幕" : (target.rim.inside ? "内侧" : "外侧")
+    caption = "\(whereTo) · \(target.rim.label)"
+    if target.options.count > 1 { caption += "  ⌘换" }
     present(rect)
+  }
+  func tap(_ reaction: TapReaction, pet: Pet, number: Int) {
+    caption = "\(TapReaction.names[reaction.kind])  \(number)/\(TapReaction.names.count)  ⌘ 切换"
+    above(pet.panel.frame, pet)
   }
   func invite(_ match: Encounter, guest: Pet) {
     self.host = match.host
     self.guest = guest
     illuminate()
     rim = nil
-    invitation = "松手 · " + match.duet.title
+    var title = match.duet.title + (match.swapped ? " · 换位" : "")
     if [0, 31, 32].contains(match.duet.code) {
       let rider = match.swapped ? guest : match.host
-      invitation = "松手 · " + String(packs[rider.index].name.prefix(7)) + " 坐秋千"
+      title = String(packs[rider.index].name.prefix(7)) + " 坐秋千"
     }
+    caption = "松手 · " + title + "  ⌘ 切换"
+    above(match.box, match.host)
+  }
+  private func above(_ box: CGRect, _ pet: Pet) {
     // Keep the text above the silhouettes, never fill the target rectangle.
-    let width = min(235, max(140, CGFloat(invitation!.count) * 14 + 14))
     let work =
-      NSScreen.screens.first { $0.frame.contains(CGPoint(x: match.box.midX, y: match.box.midY)) }?
-      .visibleFrame ?? match.host.boundsOnScreen
-    let x = max(work.minX, min(work.maxX - width, match.box.midX - width / 2))
-    let y = match.box.maxY + 32 <= work.maxY ? match.box.maxY : max(work.minY, match.box.minY - 32)
-    present(CGRect(x: x, y: y, width: width, height: 32))
+      NSScreen.screens.first { $0.frame.contains(CGPoint(x: box.midX, y: box.midY)) }?
+      .visibleFrame ?? pet.boundsOnScreen
+    let width = min(work.width, max(170, CGFloat(caption.count) * 14 + 20))
+    let x = max(work.minX, min(work.maxX - width, box.midX - width / 2))
+    let y = box.maxY + 38 <= work.maxY ? box.maxY : max(work.minY, box.minY - 38)
+    present(CGRect(x: x, y: y, width: width, height: 38))
   }
   private func present(_ rect: CGRect) {
     panel.setFrame(rect, display: false)
@@ -331,10 +359,10 @@ final class SnapHint: NSView {
     timer = nil
     panel.orderOut(nil)
     rim = nil
-    invitation = nil
+    caption = ""
   }
   override func draw(_ dirtyRect: NSRect) {
-    guard rim != nil || invitation != nil else { return }
+    guard !caption.isEmpty else { return }
     NSColor.clear.setFill()
     bounds.fill(using: .copy)
     let pulse =
@@ -369,19 +397,22 @@ final class SnapHint: NSView {
       NSBezierPath(ovalIn: NSRect(x: rail.midX - r, y: rail.midY - r, width: r * 2, height: r * 2))
         .fill()
     }
-    let label =
-      invitation
-      ?? ((screenEdge ? "屏幕 · " : (rim?.inside == true ? "内侧 · " : "外侧 · ")) + (rim?.label ?? ""))
-    let font = NSFont.systemFont(
-      ofSize: min(13, (bounds.width - 12) / CGFloat(label.count)), weight: .semibold)
-    let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+    let label = caption as NSString
+    var attrs: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white,
+    ]
+    let width = label.size(withAttributes: attrs).width
+    if width > bounds.width - 16 {
+      attrs[.font] = NSFont.systemFont(
+        ofSize: max(8, 13 * (bounds.width - 16) / width), weight: .semibold)
+    }
     let text = label.size(withAttributes: attrs)
     let pill = NSRect(
-      x: bounds.midX - text.width / 2 - 5, y: bounds.maxY - text.height - 21,
-      width: text.width + 10, height: text.height + 10)
+      x: bounds.midX - text.width / 2 - 7, y: bounds.maxY - text.height - 16,
+      width: text.width + 14, height: text.height + 10)
     NSColor(white: 0.10, alpha: 0.92).setFill()
     NSBezierPath(roundedRect: pill, xRadius: 10, yRadius: 10).fill()
-    label.draw(at: NSPoint(x: pill.minX + 5, y: pill.minY + 5), withAttributes: attrs)
+    label.draw(at: NSPoint(x: pill.minX + 7, y: pill.minY + 5), withAttributes: attrs)
   }
 }
 struct Deck {
@@ -395,6 +426,15 @@ struct Deck {
     let next = remaining.removeLast()
     last = next
     return next
+  }
+}
+
+struct CommandPress {
+  var down: Bool
+  mutating func pressed(_ flags: NSEvent.ModifierFlags) -> Bool {
+    let wasDown = down
+    down = flags.contains(.command)
+    return down && !wasDown
   }
 }
 
@@ -417,7 +457,7 @@ final class Director {
     let visible = controller.pets.filter { $0.visible }
     guard !visible.isEmpty,
       visible.allSatisfy({
-        !$0.nap && !$0.gesture.active && $0.drag == nil && $0.dailyMotion == nil
+        !$0.nap && !$0.gesture.active && !$0.touch.active && $0.drag == nil && $0.dailyMotion == nil
           && $0.queue.count <= 2
       }),
       !controller.alerts.showing
@@ -455,14 +495,81 @@ final class Director {
     game(kinds[scenes.draw(0..<kinds.count)], team, auto: auto)
   }
   private lazy var hint = SnapHint()
-  private var order = [Rim]()
   private var candidate: DockTarget?
-  private var invitations = Invitations()
+  private var encounter: Encounter?
+  private var command = CommandPress(down: false)
+  private var tracking: Timer?
+  private var taps = [TapReaction]()
+  private var index = 0
+  private var previewStart = 0.0
+  private var frame = -1
+  var selectedTap: TapReaction? { taps.isEmpty ? nil : taps[index] }
+
+  func hold(_ pet: Pet, flags: NSEvent.ModifierFlags, taps: [TapReaction] = []) {
+    cancel()
+    command = CommandPress(down: flags.contains(.command))
+    self.taps = taps
+    index = 0
+    frame = -1
+    previewStart = ProcessInfo.processInfo.systemUptime + 0.14
+    // A nonactivating panel may never receive flagsChanged. Read just the
+    // modifier state during this press, even when the pointer is stationary.
+    var releasedAt: Double?
+    let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self, weak pet] timer in
+      guard let self, let pet else {
+        timer.invalidate()
+        return
+      }
+      let now = ProcessInfo.processInfo.systemUptime
+      // Give the queued mouseUp precedence. Clean up if capture was lost.
+      guard NSEvent.pressedMouseButtons & 1 != 0 else {
+        if let releasedAt, now - releasedAt > 0.3 {
+          self.cancel()
+          pet.drag = nil
+          pet.image = pet.frames[pet.nap ? 7 : 0]
+        } else if releasedAt == nil {
+          releasedAt = now
+        }
+        return
+      }
+      releasedAt = nil
+      self.update(pet, NSEvent.modifierFlags, at: now)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    tracking = timer
+  }
+
+  func update(_ pet: Pet, _ flags: NSEvent.ModifierFlags, at now: Double) {
+    if command.pressed(flags) {
+      if !taps.isEmpty {
+        index = (index + 1) % taps.count
+        frame = -1
+        previewStart = now
+      } else if var match = encounter {
+        match.selection.advance()
+        encounter = match
+        hint.invite(match, guest: pet)
+      } else if candidate != nil {
+        candidate?.advance()
+        hint.show(candidate, pet)
+      }
+    }
+    guard let reaction = selectedTap, now >= previewStart else { return }
+    let elapsed = (now - previewStart).truncatingRemainder(dividingBy: TapReaction.duration)
+    let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 12 : Int(elapsed * 25)
+    guard next != frame else { return }
+    if frame < 0 { hint.tap(reaction, pet: pet, number: index + 1) }
+    frame = next
+    pet.image = reaction.image(packs[pet.index], Double(next) / 25)
+  }
 
   func join(_ guest: Pet, at point: NSPoint) -> Bool {
     // Recheck the live geometry on mouse-up. A moved or closed host
     // must never accept a stale invitation.
-    guard let match = Encounter.find(guest, at: point, in: invitations) else { return false }
+    guard let shown = encounter,
+      let match = Encounter.find(guest, at: point, keeping: shown),
+      match.host === shown.host, match.source == shown.source
+    else { return false }
     cancel()
     let host = match.host
     let stage = controller.playground
@@ -477,42 +584,44 @@ final class Director {
       match.duet.code, match.swapped ? [guest, host] : [host, guest], target: match.dock,
       joining: true,
       keepStage: continuing)
-    if stage.playing {
-      invitations.accept(match.source)
-    } else if guest.visible {
+    if !stage.playing && guest.visible {
       guest.panel.orderFrontRegardless()
     }
     return true
   }
   func preview(_ pet: Pet, at point: NSPoint) {
-    if let match = Encounter.find(pet, at: point, in: invitations) {
+    taps = []
+    encounter = Encounter.find(pet, at: point, keeping: encounter)
+    if let match = encounter {
       candidate = nil
       hint.invite(match, guest: pet)
       return
     }
-    guard snap else {
-      hint.hide()
-      return
+    var target = snap ? DockTarget.atPointer(pet, point) : nil
+    if let previous = candidate, target?.sameEdge(previous) == true {
+      target?.rim = previous.rim
     }
-    if order.isEmpty { order = Rim.all.shuffled() }
-    candidate =
-      DockTarget.screen(pet, rims: order, drop: point)
-      ?? DockTarget.find(pet, rims: order, drop: point, pin: true)
+    candidate = target
     hint.show(candidate, pet)
   }
   func cancel() {
+    tracking?.invalidate()
+    tracking = nil
+    taps = []
     hint.hide()
-    order = []
+    encounter = nil
     candidate = nil
   }
-  func dropped(_ pet: Pet, at point: NSPoint) {
+  // Validate before clamping the pet into the screen. Never substitute an
+  // unpreviewed action (or window) just because the mouse was released.
+  func finishDrop(_ pet: Pet, at point: NSPoint) -> DockTarget? {
     schedule()
-    preview(pet, at: point)
-    let selected = candidate
-    cancel()
-    if snap, let target = selected {
-      controller.playground.play(target.rim.kind, [pet], target: target)
-    }
+    defer { cancel() }
+    guard snap, let candidate, var live = DockTarget.atPointer(pet, point),
+      live.sameEdge(candidate)
+    else { return nil }
+    live.rim = candidate.rim
+    return live
   }
   func add(_ menu: NSMenu, _ team: [Pet]) {
     guard let first = team.first else { return }
@@ -585,6 +694,16 @@ func verifyRims() {
     let match = DockTarget.screenTarget(
       display, rims: Rim.screen, box: b, point: pt, dragging: true, pin: true)
     precondition(match?.rim.side == rim.side && match?.host.display == 1 && match?.pinned == true)
+    var selected = match!
+    let initial = selected
+    var visited = Set<Int>()
+    for _ in selected.options {
+      precondition(selected.sameEdge(initial))
+      visited.insert(selected.rim.kind)
+      selected.advance()
+    }
+    precondition(selected.rim.kind == initial.rim.kind && visited.count == selected.options.count)
+    precondition(visited.count >= 2)
   }
   for rim in Rim.all + Rim.pushes(true) + Rim.pushes(false) {
     precondition((rim.frame(work, in: work, height: 172, fraction: 0.5) != nil) == rim.inside)

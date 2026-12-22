@@ -14,7 +14,8 @@ final class AnimationReview: NSWindow {
       (14, "悬挂秋千"), (24, "支架秋千"), (31, "推悬挂秋千"), (32, "推支架秋千"),
       (15, "踩云退场"), (16, "滑板车退场"), (17, "花丛退场"),
     ] + Rim.stars.map { ($0.kind, "屏幕 · " + $0.label) } + Duet.extras.map { ($0.code, $0.title) }
-  static var count: Int { scenes.count + Pet.actions.count + TapReaction.names.count * 2 }
+  static var touchStart: Int { Pet.actions.count + TapReaction.names.count * 2 }
+  static var count: Int { scenes.count + touchStart + TouchAction.allCases.count }
   static func wrapped(_ i: Int) -> Int { (i % count + count) % count }
   private let canvas = NSImageView()
   private let caption = NSTextField(labelWithString: "")
@@ -119,7 +120,7 @@ final class AnimationReview: NSWindow {
     center()
   }
 
-  func open(_ actors: [Pack], startingAt kind: Int?) {
+  func open(_ actors: [Pack], startingAt kind: Int?, touches: Bool = false) {
     guard attachedSheet == nil else {
       makeKeyAndOrderFront(nil)
       return
@@ -131,7 +132,9 @@ final class AnimationReview: NSWindow {
       actor.setToolTip("\(team[0].name) 先 · \(team[1].name) 后", forSegment: 0)
       actor.setToolTip("\(team[1].name) 先 · \(team[0].name) 后", forSegment: 1)
     }
-    if let kind, let initial = Self.scenes.firstIndex(where: { $0.kind == kind }) {
+    if touches {
+      index = Self.scenes.count + Self.touchStart
+    } else if let kind, let initial = Self.scenes.firstIndex(where: { $0.kind == kind }) {
       index = initial
     }
     NSApp.activate(ignoringOtherApps: true)
@@ -196,7 +199,9 @@ final class AnimationReview: NSWindow {
     paused = markedFrame != nil
     let daily = index - Self.scenes.count
     let name: String
-    if daily >= Pet.actions.count {
+    if daily >= Self.touchStart {
+      name = "⌥ 触碰 · " + TouchAction.allCases[daily - Self.touchStart].label
+    } else if daily >= Pet.actions.count {
       let tap = daily - Pet.actions.count
       name = (tap % 2 == 0 ? "点左 · " : "点右 · ") + TapReaction.names[tap / 2]
     } else {
@@ -323,6 +328,14 @@ final class AnimationReview: NSWindow {
       }
     }
     let pictures = cast.map { pack -> NSImage in
+      if action >= Self.touchStart {
+        let kind = TouchAction.allCases[action - Self.touchStart]
+        let elapsed = time.truncatingRemainder(dividingBy: kind.duration + 0.32)
+        if elapsed >= kind.duration { return pack.frames[0] }
+        return Contact(kind, .zero).image(
+          pack, elapsed: elapsed,
+          reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      }
       if action >= Pet.actions.count {
         let tap = action - Pet.actions.count
         let extra = TapReaction(kind: tap / 2, facing: tap % 2 == 0 ? -1 : 1)

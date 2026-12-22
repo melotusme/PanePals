@@ -130,6 +130,9 @@ final class Playground: NSImageView {
     startDrag = NSEvent.mouseLocation
     dragFrame = panel.frame
     movedGroup = false
+    if !movesAsGroup, dock != nil, let pet = actors.first {
+      controller.director.hold(pet, flags: event.modifierFlags)
+    }
   }
   override func mouseDragged(with event: NSEvent) {
     guard let origin = startDrag, let pet = actors.first else { return }
@@ -192,12 +195,13 @@ final class Playground: NSImageView {
       let pos = NSEvent.mouseLocation
       if hypot(pos.x - origin.x, pos.y - origin.y) > 6 {
         if controller.director.join(pet, at: pos) { return }
+        let target = controller.director.finishDrop(pet, at: pos)
         stop()
         pet.panel.setFrameOrigin(
           NSPoint(x: pos.x - pet.panel.frame.width / 2, y: pos.y - pet.panel.frame.height / 2))
         pet.save()
         pet.resize(reset: false)
-        controller.director.dropped(pet, at: pos)
+        if let target { play(target.rim.kind, [pet], target: target) }
         return
       }
     }
@@ -222,6 +226,7 @@ final class Playground: NSImageView {
     NSMenu.popUpContextMenu(menu, with: event, for: self)
   }
   func stop() {
+    if startDrag != nil { controller.director.cancel() }
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
     currentKind = nil
