@@ -217,7 +217,7 @@ macOS 的快捷预览、普通双击、Shift 双击高跳和 Command 双击一�
 | 碰个掌 | greet | 迈步、抬手、蓄力、伸手、碰掌、回弹、拍手、站稳 |
 | 碰额头笑倒 | forehead | 站立、迈步、低头、收下巴、轻碰额头、起身、蹲下、坐下笑 |
 | 秋千、悬挂秋千、支架秋千 | swing、push | 坐姿前后摆、地面推手 |
-| 滑梯、蹦床 | ridewalk、climb、slide、jump | 平地小跑、踩阶、转坐和滑行、起跳和落地 |
+| 滑梯、蹦床 | ridewalk、climb、steps、stride、slide、jump | 平地小跑、基础登梯、前脚落阶、后脚收回、转坐和滑行、起跳和落地 |
 | 沙坑三项 | sand、castle、treasure | 握铲挖沙、倒桶拍实、拾起并举起宝物 |
 | 风筝、躲猫猫 | kite、kitehelp、hide | 牵线、托举、遮眼和探头 |
 | 沙包 | throw、windup、catch | 起手和随挥、后摆和向前发力、接包和回收 |
@@ -226,6 +226,8 @@ macOS 的快捷预览、普通双击、Shift 双击高跳和 Command 双击一�
 | 窗口左右侧与上下沿 | outer、peek、sleep、hammock | 窗外张望、窗内探身、侧卧、仰卧 |
 | 四边星星 | peek、ridewalk、outer、kitehelp、catch、jump、forehead | 左右走近点亮星星、上沿接星、下沿越过滚星 |
 | 三种退场 | fly、scoot、garden | 踩云挥手、蹬地滑行、藏进花丛 |
+
+滑梯可以额外使用 `cel-steps.png` 和 `cel-stride.png`。两张图集齐全时使用 16 张整身画格，按左右脚交替的顺序组合成六次迈步。steps 分别画两侧抬脚、落脚和后脚蹬起，stride 画后脚收回、通过支撑腿、抬膝和起步站姿。两张中任一张缺失或无效，该角色继续使用 climb。排队和追滑共用同一套踏面，走到滑梯前方时才越过近侧栏杆。吊云摘星和踩云退场按每张人物画格的鞋底位置绘制接触阴影。
 
 两种相遇动作各长 2.6 秒，每位角色各用 8 张独立整身图。第 5 张是接触画格，击掌时掌心在最右侧。碰额头时，两人稍微低头，额头在朝右人物的最右侧，鼻尖和嘴向后收，接触时仍留有空隙。画格依次播放，接触与收势会多停几帧。其余双人编排复用相应项目的人物原画，程序负责整幅对位、镜像、道具轨迹与换帧。30 帧/秒是舞台输出频率，多帧可共用一张画。
 
@@ -242,5 +244,7 @@ macOS 的快捷预览、普通双击、Shift 双击高跳和 Command 双击一�
 ## 构建与发布
 
 在装有 macOS 命令行工具、Go 1.24+、Python 3 与 Pillow 的 Mac 上运行 `bash tools/build.sh`。产物位于 dist，包含 macOS 双架构包、Windows x64 应用和 Linux 脚本与安装包。构建只使用源码和程序绘制的默认形象。游乐场和组合生成器使用 Go 模块，首次编译需要获取 go.sum 中锁定的依赖。第三方许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。Mac 程序的 `--verify` 检查事件解析、聚焦回读和形象包加载。
+
+舞台使用预先渲染的透明道具图层，运行和常规打包都不需要 Blender。修改器材造型时，在仓库根目录执行 `uv run --python 3.11 --with bpy==4.5.3 python tools/playground.py` 重建图层。滑梯模型的踏面中心、滑道中心线和镜头投影应与 `celStep`、`celChute` 和 `project` 保持一致。人物和接触阴影在播放时合成。
 
 维护者在 VERSION 中填写三段式版本号。使用 OpenSSL 3 及保存在仓库外的 Ed25519 私钥运行 `python3 tools/sign.py /path/to/key.pem`，按允许列表签署发布文件。签名消息依次为文件名、版本号和小写十六进制 SHA-256，以单个 LF 分隔，末尾无换行。发布前验证签名和摘要，连同 update.json 和 SHA256SUMS 一起上传。独立分发的衍生版本需同步更换三端的更新地址、公钥和签名脚本的公钥校验值。

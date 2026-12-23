@@ -36,14 +36,10 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 		case Fly:
 			flight := flightTime(u)
 			top := cloudCrest(flight, d, len(s.Cast) > 1)
-			cloud(c, top.x, top.y+89)
-			// Broaden the crest beneath both shoes before the cloud lifts.
-			oval(c, "#FFFEF1", top.x, top.y+25, 79, 23)
-			contact(c, point{top.x, top.y + 7}, 60, 6, 0, .14)
 			n := heldCel(u, flightHolds)
 			frame := s.cel(i, "fly", n)
 			z := 269. * [...]float64{1, .97, .9, .98, .99, 1, 1, 1}[n] / float64(frame.Rect.Dy())
-			drawStandingCel(c, frame, point{top.x, top.y + 6}, z, d)
+			cloudRider(c, frame, top, z, d, beat(flight, .06, .42, .76))
 			lift := ease((flight - .45) / 1.89)
 			for j := 0; j < 6; j++ {
 				v := float64(j)

@@ -18,7 +18,7 @@ import (
 var celKeys = [...]string{
 	"swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "kite", "kitehelp",
 	"tai-a", "tai-b", "baji", "baji-b", "fly", "scoot", "garden", "hide", "peek", "sleep",
-	"throw", "catch", "badminton", "overhead", "feather", "football", "outer", "hammock", "windup", "tai-c", "tai-d", "castle", "treasure", "greet", "forehead",
+	"throw", "catch", "badminton", "overhead", "feather", "football", "outer", "hammock", "windup", "tai-c", "tai-d", "castle", "treasure", "greet", "forehead", "steps", "stride",
 }
 
 const firstCel = FormB + 12
@@ -85,6 +85,11 @@ func (f *Frames) loadCels(dir string, kind int) {
 			return
 		}
 		keys = sceneSheets[kind]
+		if kind == Slide {
+			// Load the two optional sequences together, without synthesizing
+			// them from walk cels when a pack only has the classic climb.
+			keys = slices.Concat(keys, []string{"steps", "stride"})
+		}
 	}
 	for _, key := range keys {
 		path := filepath.Join(dir, "cel-"+key+".png")

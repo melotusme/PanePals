@@ -113,22 +113,25 @@ func (s *Stage) celSleep(c *gg.Context, t float64) {
 			x += dx
 			y += dy
 			for _, offset := range []float64{-half, half} {
-				bar(c, lemon, 5, anchor+offset, 6, x+offset, y-75)
+				tube(c, anchor+offset, 6, x+offset, y-75, 7, 0x995326, 0xffb644, 0xffea9b)
 				bolt(c, anchor+offset, 8)
-				bar(c, teal, 9, x+offset, y-75, x+offset*.78, y-6)
+				tube(c, x+offset, y-75, x+offset*.78, y-6, 11, 0x155e69, 0x269595, 0x77dac7)
 			}
 		}
-		oval(c, "#558FA0", x, y+7, half, 27)
-		oval(c, "#ACDEDF", x, y, half, 27)
-		oval(c, "#549CA4", x-d*half*.48, y-18, half*.47, 27)
-		oval(c, "#FFF1C8", x-d*half*.48, y-23, half*.46, 26)
+		paddedSurface(c, cushion(), x, y, half/225, 47)
+		contact(c, point{x, y + 3}, half*.82, 13, 0, .36)
+		paddedSurface(c, pillow(), x-d*half*.48, y-18, half*.46/80, 38)
 		h := min(353., half*1.84*float64(art.Rect.Dy())/float64(art.Rect.Dx()))
 		drawCel(c, art, x, y+4, h, d)
 		if hung {
 			c.MoveTo(x-half, y-75)
 			c.QuadraticTo(x, y+64, x+half, y-75)
 			c.QuadraticTo(x, y+137, x-half, y-75)
-			c.SetHexColor(teal)
+			cloth := gg.NewLinearGradient(x, y-35, x, y+32)
+			cloth.AddColorStop(0, ggColor(0x98e7cd))
+			cloth.AddColorStop(.5, ggColor(0x269595))
+			cloth.AddColorStop(1, ggColor(0x145769))
+			c.SetFillStyle(cloth)
 			c.Fill()
 			for _, off := range []float64{-half, half} {
 				bolt(c, x+off, y-75)

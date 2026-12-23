@@ -49,12 +49,8 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 }
 
 func seatBoard(c *gg.Context, x, y, half float64) {
-	bar(c, teal, 17, x-half, y+4, x+half, y+4)
-	line(c, foam, 5, x-half, y-1, x+half, y-1)
-	for _, sign := range []float64{-1, 1} {
-		dot(c, ink, x+sign*half, y+4, 6)
-		dot(c, lemon, x+sign*half, y+4, 3.5)
-	}
+	paddedSurface(c, board(), x, y, (half+7)/68, 20)
+	contact(c, point{x, y}, half*.78, 6, 0, .43)
 }
 
 const pushScale = .66

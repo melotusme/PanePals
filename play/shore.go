@@ -8,17 +8,7 @@ import (
 
 func sandbox(c, f *gg.Context) {
 	shade(c, 432, 520, 363)
-	// A scalloped patch of dry sand with a damp rim.
-	oval(c, "#B77543", 432, 480, 379, 65)
-	oval(c, "#F6BF78", 432, 473, 383, 66)
-	oval(c, sandLight, 432, 467, 378, 60)
-	for i := 0; i < 11; i++ {
-		x := float64(i-5) * 70
-		y := 495 - .00034*x*x
-		oval(c, sandMid, 432+x, y+19, 56, 31)
-		oval(c, "#FFDB93", 432+x, y+12, 56, 32)
-		oval(c, sandLight, 432+x, y-1, 53, 33)
-	}
+	c.DrawImage(beach(), 0, 475-84)
 	for j := 0; j < 135; j++ {
 		a := float64(j) * 2.4
 		r := math.Sqrt((float64(j) + 1) / 135)

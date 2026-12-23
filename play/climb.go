@@ -9,8 +9,8 @@ import (
 	xd "golang.org/x/image/draw"
 )
 
-// The six tread tops use exactly the centers, depth and half-thickness
-// of the staircase in tools/playground.py. Two short steps finish on deck.
+// The legacy joint rig uses its own staircase. The whole-cel renderer
+// uses celStep for the current projected scenery.
 func tread(i int) point {
 	if i <= 0 {
 		return project(55, 21, 0)

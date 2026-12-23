@@ -127,11 +127,17 @@ func shade(c *gg.Context, x, y, w float64) {
 }
 func New(kind int, cast Cast) *Stage {
 	base := BaseScene(kind)
-	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base, back: image.NewRGBA(image.Rect(0, 0, W, H)), front: image.NewRGBA(image.Rect(0, 0, W, H))}
+	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base}
 	kind = base
 	if !s.hasCels() {
 		s.completeCels()
 	}
+	if kind == Slide {
+		s.back, s.front = trackLayer(), railLayer()
+		return s
+	}
+	s.back = image.NewRGBA(image.Rect(0, 0, W, H))
+	s.front = image.NewRGBA(image.Rect(0, 0, W, H))
 	if Sport(kind) {
 		return s
 	}
@@ -150,12 +156,11 @@ func New(kind int, cast Cast) *Stage {
 				k = -1
 			}
 			for _, d := range []float64{-38, 61} {
-				bar(c, teal, 23, x, 65, x+k*d, 507)
-				bar(c, foam, 20, x+k*d, 494, x+k*d, 512)
+				tube(c, x, 65, x+k*d, 507, 27, 0x115c66, 0x269595, 0x71d9c6)
+				tube(c, x+k*d, 494, x+k*d, 512, 30, 0x217777, 0x47bdab, 0xa4f4d4)
 			}
 		}
-		bar(c, coral, 35, left-20, 59, right+20, 59)
-		line(c, "#FFB685", 6, left-14, 50, right+11, 50)
+		tube(c, left-20, 59, right+20, 59, 39, 0xb34132, 0xf47157, 0xffbe88)
 		for _, x := range []float64{left, right} {
 			bolt(c, x, 59)
 		}
@@ -172,19 +177,7 @@ func New(kind int, cast Cast) *Stage {
 		grass(f, 747, 523)
 	case Bounce:
 		shade(c, 432, 538, 326)
-		for _, x := range []float64{190, 674, 310, 554} {
-			bar(c, teal, 22, x, 450, x+(x-432)*.1, 523)
-		}
-		oval(c, ink, 432, 458, 314, 61)
-		oval(c, teal, 432, 454, 309, 59)
-		oval(c, ink, 432, 434, 315, 57)
-		oval(c, foam, 432, 434, 310, 52)
-		oval(c, ink, 432, 434, 284, 39)
-		oval(c, "#314965", 432, 434, 277, 33)
-		for i := -4; i <= 4; i++ {
-			x := 432 + float64(i)*62
-			star(f, x, 498-float64(i*i)*1.15, 10, lemon)
-		}
+		c.DrawImage(trampoline(), 0, 0)
 		grass(f, 110, 527)
 		grass(f, 733, 527)
 	case Dig, Castle, Treasure:
@@ -252,8 +245,11 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.starRim(c, t)
 	case HighFive, Forehead:
 		s.greeting(c, t)
-	case Swing, Slide, Bounce, Hang, SwingStand, PushHang, PushStand:
-		s.celRides(im, c, t)
+	case Slide:
+		s.celSlide(im, c, t)
+		return im // The walkers have already crossed in front of the rail.
+	case Swing, Bounce, Hang, SwingStand, PushHang, PushStand:
+		s.celRides(c, t)
 	case Dig, Castle, Treasure, Kite:
 		s.celSand(im, c, t)
 	case Taiji, Baji:

@@ -1,15 +1,11 @@
 package play
 
 import (
-	"bytes"
 	_ "embed"
-	"github.com/fogleman/gg"
-	xd "golang.org/x/image/draw"
 	"image"
-	"image/draw"
-	"image/png"
 	"math"
-	"sync"
+
+	"github.com/fogleman/gg"
 )
 
 //go:embed track.png
@@ -18,18 +14,8 @@ var trackPNG []byte
 //go:embed rail.png
 var railPNG []byte
 
-var slideLayers = sync.OnceValues(func() (*image.RGBA, *image.RGBA) {
-	layer := func(data []byte) *image.RGBA {
-		src, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			panic(err)
-		}
-		dst := image.NewRGBA(image.Rect(0, 0, W, H))
-		xd.BiLinear.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
-		return dst
-	}
-	return layer(trackPNG), layer(railPNG)
-})
+var trackLayer = propLayer(trackPNG)
+var railLayer = propLayer(railPNG)
 
 const climbDuration = 8 * .46
 const slideTurn = 3.85 + (climbDuration - 2.37)

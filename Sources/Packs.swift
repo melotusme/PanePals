@@ -76,7 +76,7 @@ struct Pack {
         names += action.files
       }
       let cels = [
-        "swing", "push", "climb", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",
+        "swing", "push", "climb", "steps", "stride", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",
         "kitehelp",
         "tai-a", "tai-b", "tai-c", "tai-d", "baji", "baji-b", "fly", "scoot", "garden",
         "hide", "peek", "outer", "sleep", "hammock", "throw", "windup", "catch",

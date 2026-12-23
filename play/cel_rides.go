@@ -2,6 +2,7 @@ package play
 
 import (
 	"image"
+	"image/draw"
 	"math"
 
 	"github.com/fogleman/gg"
@@ -9,14 +10,12 @@ import (
 
 // Ride drawings use the tight box of the entire cel. Registration is
 // measured in the drawing, so a change of posture doesn't move a contact.
-func (s *Stage) celRides(_ *image.RGBA, c *gg.Context, t float64) {
+func (s *Stage) celRides(c *gg.Context, t float64) {
 	switch s.Kind {
 	case Swing, Hang, SwingStand, PushHang, PushStand:
 		s.celSwing(c, t)
 	case Bounce:
 		s.celBounce(c, t)
-	case Slide:
-		s.celSlide(c, t)
 	}
 }
 
@@ -151,10 +150,10 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 	}
 	if s.Kind == SwingStand || s.Kind == PushStand {
 		for _, x := range []float64{22, W - 22} {
-			bar(c, teal, 13, x, 12, x, H-9)
+			tube(c, x, 12, x, H-9, 18, 0x155e69, 0x269595, 0x77dac7)
 			bar(c, foam, 12, x-11, H-9, x+11, H-9)
 		}
-		bar(c, coral, 14, 22, 10, W-22, 10)
+		tube(c, 22, 10, W-22, 10, 19, 0xb34132, 0xf47157, 0xffbe88)
 	}
 	if s.alternate {
 		// Independent boards. A small phase lead keeps both riders inside
@@ -244,7 +243,9 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 		}
 		sag = max(sag, otherSag)
 	}
-	oval(c, "#405B78", 432, 435+17*sag, 240, 25+5*sag)
+	oval(c, "#203852", 432, 436, 269, 41)
+	oval(c, "#365975", 432, 436+9*sag, 254, 37-3*sag)
+	oval(c, "#51748A", 432, 438+16*sag, 218, 25-4*sag)
 	for _, d := range []float64{-1, 1} {
 		line(c, "#779AB1", 4, 432+d*215, 435, 432, 435+24*sag)
 	}
@@ -277,116 +278,126 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 	}
 }
 
-const stairRun = 68.
+// Project the same six tread centres and lane as tools/playground.py.
+// Index zero is the patch of turf at the foot of the stairs.
+const stairRun = 46.
+const stairCount = 6
 
-func celStep(j int) point      { return point{59 + stairRun*float64(j), 474 - 28*float64(j)} }
-func celChute(t float64) point { return point{459 + 255*t, 334 + 141*ease(t)} }
-
-// A shallow staircase leaves enough depth for a whole shoe on each
-// riser. The slide starts level at the deck and flattens at the runout.
-func rideSet(c *gg.Context, front bool) {
-	if !front {
-		oval(c, "#A5C993", 432, 518, 406, 42)
-		oval(c, "#CDE4AD", 428, 508, 395, 41)
-		for _, x := range []float64{212, 409, 626} {
-			y := 413.
-			if x == 409 {
-				y = 334
-			}
-			bar(c, teal, 16, x, y, x, 508)
-			line(c, foam, 4, x-4, y+5, x-4, 505)
-			bar(c, foam, 10, x-13, 509, x+13, 509)
-		}
-		for i := 0; i <= 5; i++ {
-			p := celStep(i)
-			if i > 0 {
-				bar(c, teal, 12, p.x-32, p.y, p.x-32, p.y+30)
-			}
-			bar(c, gold, 14, p.x-29, p.y+9, p.x+33, p.y+9)
-			line(c, lemon, 6, p.x-28, p.y+5, p.x+30, p.y+5)
-		}
-		for _, i := range []int{0, 2, 4, 5} {
-			p := celStep(i)
-			bar(c, teal, 7, p.x+24, p.y, p.x+24, p.y-98)
-		}
-		a, b := celStep(0), celStep(5)
-		bar(c, teal, 10, a.x+14, a.y-94, b.x+29, b.y-100)
-		line(c, foam, 4, a.x+14, a.y-96, b.x+29, b.y-102)
-		bar(c, teal, 10, b.x+29, b.y-100, b.x+80, b.y-100)
-		bar(c, teal, 9, b.x+80, b.y-100, b.x+80, b.y)
-		grass(c, 267, 530)
-		grass(c, 802, 513)
-	}
-	draw := func(color string, width, offset float64) {
-		c.MoveTo(408, 334+offset)
-		c.LineTo(459, 334+offset)
-		c.CubicTo(544, 334+offset, 629, 475+offset, 714, 475+offset)
-		c.LineTo(746, 475+offset)
-		c.SetLineWidth(width)
-		c.SetHexColor(color)
-		c.Stroke()
-	}
-	if !front {
-		draw(ink, 71, 2)
-		draw(coral, 64, 2)
-		draw("#FFD197", 45, 3)
-		draw("#FFF1CC", 36, 1)
-		return
-	}
-	draw(ink, 24, 27)
-	draw(coral, 18, 27)
-	draw("#FFAF80", 4, 21)
-	for j := 0; j <= 4; j++ {
-		at := celChute(.25 * float64(j))
-		star(c, at.x, at.y+27, 8, lemon)
-	}
+func celStep(i int) point {
+	j := float64(i)
+	return project(76+stairRun*j, -9+8*j, 3+27*j)
+}
+func celChute(t float64) point {
+	u := ease(t)
+	return project(408+292*t, 39-43*u, 165-148*u)
 }
 
-// The raised-foot drawings start on one tread. When the leading
-// shoe comes down it becomes the pivot on the next tread. The
-// trailing heel is then free to lift.
+func stepTime(t float64) (int, float64) {
+	p := stairCount * clamp(t/climbDuration)
+	j := min(int(p), stairCount-1)
+	return j, p - float64(j)
+}
+
+// Older packs have four poses per step. The rear leg remains the
+// support until the leading sole has come down on the next tread.
 func stairCel(t float64) (n int, sole point) {
-	progress := min(4.999, 5*clamp(t/climbDuration))
-	j := int(progress)
-	phase := progress - float64(j)
-	n = 0
+	j, phase := stepTime(t)
+	n = 4 * (j % 2)
 	switch {
 	case phase < .22:
-		n = 2
-	case phase < .45:
-		n = 3
-	case phase < .78:
-		n = 0
+		n += 2
+	case phase < .47:
+		n += 3
+	case phase < .73:
+		j++
 	default:
-		n = 1
-	}
-	if j%2 != 0 {
-		n += 4
-	}
-	if n%4 < 2 || n == 7 {
+		n++
 		j++
 	}
 	return n, celStep(j)
 }
 
-func (s *Stage) stairDrawing(c *gg.Context, i int, u float64) {
-	n, sole := stairCel(u)
-	im := s.cel(i, "climb", n)
-	h := [...]float64{201, 197, 202, 203, 201, 197, 202, 203}[n]
-	w := h * float64(im.Rect.Dx()) / float64(im.Rect.Dy())
-	pivot := [...]point{{.84, .884}, {.82, .96}, {.29, 1}, {.27, 1}, {.84, .88}, {.82, .90}, {.32, 1}, {.76, .894}}[n]
-	if first := s.cel(i, "climb", 2); float64(first.Rect.Dx())/float64(first.Rect.Dy()) > .57 {
-		pivot = [...]point{{.83, .922}, {.84, .99}, {.47, 1}, {.39, 1}, {.83, .917}, {.82, .946}, {.43, 1}, {.76, .93}}[n]
+// Each pair of strides has its own passing and plant poses. 'front'
+// selects the forward shoe in the drawing, independent of which leg
+// is currently bearing weight. The contact changes only on touchdown.
+type stairPose struct {
+	key         string
+	cell, tread int
+	height      float64
+	front       bool
+}
+
+func stairExposure(t float64) stairPose {
+	j, u := stepTime(t)
+	alternate := j%2 != 0
+	switch {
+	case u < .12:
+		if j == 0 {
+			return stairPose{"stride", 7, j, 188, false}
+		}
+		return stairPose{"stride", 0, j, 184, true}
+	case u < .22:
+		if !alternate {
+			return stairPose{"stride", 4, j, 193, true}
+		}
+		return stairPose{"stride", 1, j, 192, true}
+	case u < .31:
+		if !alternate {
+			return stairPose{"stride", 3, j, 198, true}
+		}
+		return stairPose{"stride", 2, j, 198, true}
+	case u < .42:
+		return stairPose{"stride", 5, j, 198, false}
+	case u < .53:
+		return stairPose{"stride", 6, j, 198, false}
+	case u < .65:
+		if alternate {
+			return stairPose{"steps", 5, j, 196, false}
+		}
+		return stairPose{"steps", 1, j, 195, false}
+	case u < .77:
+		if alternate {
+			return stairPose{"steps", 6, j + 1, 191, true}
+		}
+		return stairPose{"steps", 0, j + 1, 193, true}
+	case u < .88:
+		if alternate {
+			return stairPose{"steps", 7, j + 1, 196, true}
+		}
+		return stairPose{"steps", 2, j + 1, 194, true}
+	default:
+		if alternate {
+			return stairPose{"steps", 4, j + 1, 201, true}
+		}
+		return stairPose{"steps", 3, j + 1, 201, true}
 	}
-	x, y := sole.x+(.5-pivot.x)*w, sole.y+(1-pivot.y)*h
-	// A sliding grip travels along the guide. Its lower end is
-	// covered by the curled hand in the drawing.
-	hand := point{x + w/2 - 10, y - h*[...]float64{.50, .49, .56, .57, .53, .55, .54, .54}[n]}
-	railY := celStep(0).y - 94 - (hand.x-celStep(0).x-14)*28/stairRun
-	bar(c, teal, 6, hand.x, railY, hand.x, hand.y)
-	dot(c, foam, hand.x, railY, 4)
-	contact(c, sole, 19, 4, 0, .55)
-	drawCel(c, im, x, y, h, 1)
+}
+
+func (s *Stage) stairDrawing(c *gg.Context, i int, u float64) {
+	a := stairExposure(u)
+	sole := celStep(a.tread)
+	if s.Cast[i][celBase("steps")] == nil || s.Cast[i][celBase("stride")] == nil {
+		n, at := stairCel(u)
+		a = stairPose{key: "climb", cell: n, height: 199, front: n%4 < 2}
+		sole = at
+	}
+	im := s.cel(i, a.key, a.cell)
+	z := a.height / float64(im.Rect.Dy())
+	// The rear foot in a passing pose can be as low as the planted
+	// foot. Only search in the support shoe's half of the drawing.
+	lo, hi := 0., .59
+	if a.front {
+		lo, hi = .60, 1
+		if a.key == "stride" {
+			lo = .46
+		}
+	}
+	p, w := solePatch(im, lo, hi)
+	if w == 0 || -p.y*z > 52 {
+		p, _ = solePatch(im, 0, 1)
+	}
+	contact(c, sole, 21, 5, 0, .6)
+	drawCel(c, im, sole.x-z*p.x, sole.y-z*p.y+1, a.height, 1)
 }
 
 func (s *Stage) slideDrawing(c *gg.Context, i, n int, at point, angle, d float64) {
@@ -404,12 +415,12 @@ func (s *Stage) slideDrawing(c *gg.Context, i, n int, at point, angle, d float64
 	// Raised toes and extended socks change the bottom of a seated
 	// drawing. On the chute register the seat, then land on the feet.
 	offset := 0.
-	if n >= 3 && at.y < 523 {
+	if n >= 2 && at.y < 523 {
 		x := int(m * float64(im.Rect.Dx()))
 		for y := im.Rect.Dy() - 1; y >= im.Rect.Dy()/2; y-- {
 			if im.RGBAAt(x, y).A >= 128 {
 				offset = float64(im.Rect.Dy()-1-y) * h / float64(im.Rect.Dy())
-				offset = min(offset, 20) * (1 - ease((at.y-475)/48))
+				offset = min(offset, 20) * (1 - ease((at.y-celChute(1).y)/(523-celChute(1).y)))
 				break
 			}
 		}
@@ -433,8 +444,24 @@ func (s *Stage) walkToSlide(c *gg.Context, i int, from, to, floor, progress floa
 	drawCel(c, frame, x+(center-.5)*w, floor, h, -1)
 }
 
-func (s *Stage) celSlide(c *gg.Context, t float64) {
-	rideSet(c, false)
+const (
+	descentEnd = climbDuration + 2.17
+	runoutTime = .20
+	exitX      = 738.
+)
+
+// Stay level and behind the lip for the last 23 pixels. The seated
+// drawing clears the lip before dropping onto the grass.
+func slideExit(v float64) point {
+	end := celChute(1)
+	if v < runoutTime {
+		return point{end.x + 23*v/runoutTime, end.y}
+	}
+	q := clamp((v - runoutTime) / (.42 - runoutTime))
+	return point{mix(end.x+23, exitX, q*(2-q)), mix(end.y, 523, q*q)}
+}
+
+func (s *Stage) celSlide(im *image.RGBA, c *gg.Context, t float64) {
 	interval := 4.97
 	if s.alternate {
 		interval = 3.28
@@ -442,14 +469,20 @@ func (s *Stage) celSlide(c *gg.Context, t float64) {
 	for i := range s.Cast {
 		u := t - float64(i)*interval
 		switch {
-		case u < 0 || u >= climbDuration+2.17:
+		case u < 0 || u >= descentEnd+runoutTime:
 			continue
+		case u >= descentEnd:
+			at := slideExit(u - descentEnd)
+			contact(c, at, 32, 5, 0, .53)
+			s.slideDrawing(c, i, 7, at, 0, 1)
 		case u < climbDuration:
 			s.stairDrawing(c, i, u)
 		case u < climbDuration+.6:
 			v := (u - climbDuration) / .6
 			n := int(4 * v)
-			s.slideDrawing(c, i, min(n, 3), point{399 + 60*ease(v), 334}, 0, 1)
+			at := celStep(stairCount).to(celChute(0), ease(v))
+			contact(c, at, 33, 6, 0, .4)
+			s.slideDrawing(c, i, min(n, 3), at, 0, 1)
 		default:
 			v := clamp((u - climbDuration - .6) / 1.57)
 			r := v * v * (2.43 - 1.43*v)
@@ -465,21 +498,27 @@ func (s *Stage) celSlide(c *gg.Context, t float64) {
 			case r > .07:
 				n = 4
 			}
-			angle := math.Atan2(141*6*r*(1-r), 255)
+			// Follow the surface between hips and heels. At the bottom
+			// the feet are already over the level runout.
+			ahead := celChute(min(1, r+68./292))
+			angle := math.Atan2(ahead.y-at.y, 68)
 			contact(c, at.add(point{24, 0}.turn(angle)), 48, 7, angle, .52)
-			s.slideDrawing(c, i, n, at, .69*angle, 1)
+			s.slideDrawing(c, i, n, at, .9*angle, 1)
 		}
 	}
-	rideSet(c, true)
+	// Occlude the riders, then draw the queue and the children who
+	// have cleared the exit in front of the whole structure.
+	draw.Draw(im, im.Rect, s.front, image.Point{}, draw.Over)
+	start := celStep(0)
 	for i := range s.Cast {
 		u := t - float64(i)*interval
 		switch {
 		case u < 0:
 			r := ease((u + 2.62) / 2.38)
-			x := 638 - 579*r
-			floor := 528 - 54*ease((r-.76)/.24)
+			x := mix(638, start.x, r)
+			floor := mix(528, start.y, ease((r-.76)/.24))
 			if u > -2.62 && u < -.24 {
-				s.walkToSlide(c, i, 638, 59, floor, r)
+				s.walkToSlide(c, i, 638, start.x, floor, r)
 			} else {
 				d := -1.
 				if u >= -.24 {
@@ -488,24 +527,27 @@ func (s *Stage) celSlide(c *gg.Context, t float64) {
 				contact(c, point{x, floor}, 44, 8, 0, .32)
 				s.slideDrawing(c, i, 0, point{x, floor}, 0, d)
 			}
-		case u >= climbDuration+2.17:
-			v := u - climbDuration - 2.17
+		case u >= descentEnd+runoutTime:
+			v := u - descentEnd
 			if v < .42 {
-				at := point{714 + 7*math.Sin(pi*v/.42), 475 + 48*ease(v/.42)}
+				at := slideExit(v)
+				contact(c, point{at.x + 17, 523}, 48, 8, 0, .38*v/.42)
 				s.slideDrawing(c, i, 7, at, 0, 1)
 			} else if v < .8 {
+				contact(c, point{exitX, 523}, 44, 8, 0, .38)
 				n := int((.8 - v) * 7)
-				s.slideDrawing(c, i, min(n, 2), point{714, 523}, 0, 1)
+				s.slideDrawing(c, i, min(n, 2), point{exitX, 523}, 0, 1)
 			} else if i == 0 && len(s.Cast) == 2 {
 				r := ease((v - .8) / 1.45)
 				if r < 1 {
-					s.walkToSlide(c, i, 714, 437, 524+21*r, r)
+					s.walkToSlide(c, i, exitX, 437, 524+21*r, r)
 				} else {
 					contact(c, point{437, 545}, 44, 8, 0, .32)
 					s.slideDrawing(c, i, 0, point{437, 545}, 0, 1)
 				}
 			} else {
-				s.slideDrawing(c, i, 0, point{714, 523}, 0, 1)
+				contact(c, point{exitX, 523}, 44, 8, 0, .32)
+				s.slideDrawing(c, i, 0, point{exitX, 523}, 0, 1)
 			}
 		}
 	}

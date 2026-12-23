@@ -32,7 +32,7 @@ func TestCelRideTiming(t *testing.T) {
 		}
 		last = sole
 	}
-	if last != celStep(5) {
+	if last != celStep(stairCount) {
 		t.Fatal("missed landing", last)
 	}
 	for i, v := range seen {

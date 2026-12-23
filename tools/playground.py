@@ -1,5 +1,6 @@
 """Build the two transparent playground passes with Blender 4.5 (bpy).
-Run from the project root. Camera coordinates match play/slide.go.
+Run from the project root with uv run --python 3.11 --with bpy==4.5.3 python tools/playground.py.
+Camera coordinates match project(), celStep() and celChute() in play.
 Only the resulting scenery is embedded. No character input is used.
 """
 from pathlib import Path
@@ -122,88 +123,94 @@ def rod(a, b, radius, mat, front=False):
     return finish(obj, mat, min(3, radius*.4), front)
 
 
+def step(i):
+    return 76 + 46*i, -9 + 8*i, 3 + 27*i
+
+
+def path(t):
+    u = t*t*(3-2*t)
+    return 408 + 292*t, 39 - 43*u, 165 - 148*u
+
+
 def chute(offset, width, low, high, mat, front=False):
+    # One lane with a level runout. Keep both walls parallel all the way.
     vertices, faces = [], []
-    for i in range(65):
-        t = i/64
-        u = t*t*(3-2*t)
-        x, y, z = 273 + 459*t, 144 - 120*u, 211 - 178*u
-        flare = 1+.23*u
+    knots = [path(i/64) for i in range(65)] + [(723, -4, 17)]
+    for i, (x, y, z) in enumerate(knots):
         for d, h in [(-1, low), (1, low), (1, high), (-1, high)]:
-            vertices.append(point(x, y+offset*flare+width*d/2*(flare if offset==0 else 1), z+h))
+            vertices.append(point(x, y+offset+width*d/2, z+h))
         if i:
             for j in range(4):
                 a, b = (i-1)*4+j, (i-1)*4+(j+1)%4
                 faces.append((a, b, b+4, a+4))
-    faces.extend([(3, 2, 1, 0), (256, 257, 258, 259)])
+    last = 4*(len(knots)-1)
+    faces.extend([(3, 2, 1, 0), tuple(range(last, last+4))])
     mesh = bpy.data.meshes.new('Moulded track')
     mesh.from_pydata(vertices, [], faces)
     mesh.update()
     obj = bpy.data.objects.new('Slide', mesh)
     scene.collection.objects.link(obj)
-    finish(obj, mat, min(8, width*.45, .45*(high-low)), front)
+    finish(obj, mat, min(5, width*.42, .45*(high-low)), front)
 
 
-# Stepping stones, soft turf and small daisies at foot level.
-for x, y, w, depth in [(269, 109, 240, 165), (565, 60, 244, 157), (732, 15, 105, 96)]:
-    ball((x,y,-10), (w,depth,14), lawn)
-for x, y in [(51,80),(316,-23),(565,134),(801,53)]:
-    for side in (-1,0,1):
-        obj = ball((x+side*11,y,14), (9,7,21-abs(side)*4),leaf)
+# Turf underneath the first step, waiting area and exit.
+for x, y, w, depth in [(226, 24, 206, 126), (476, 7, 280, 135), (714, -6, 124, 106)]:
+    ball((x, y, -10), (w, depth, 13), lawn)
+for x, y in [(56, 55), (273, -69), (520, 79), (794, 30)]:
+    for side in (-1, 0, 1):
+        obj = ball((x+side*9, y, 11), (7, 6, 17-abs(side)*4), leaf)
         obj.rotation_euler.y = side*.72
     for n in range(5):
         a = n*2*pi/5
-        ball((x+8*cos(a),y-8,32+8*sin(a)),(6,4,6),vanilla if x<500 else berry)
-    ball((x,y-12,32),(6,4,6),honey)
+        ball((x+7*cos(a), y-7, 26+7*sin(a)), (5, 4, 5), vanilla if x < 500 else berry)
+    ball((x, y-10, 26), (5, 3, 5), honey)
 
-# Platform with a deep rear safety rail, steps, legs and a brass joint.
-for x, y, z in [(220,85,203),(220,201,203),(350,145,171),(623,53,43)]:
-    rod((x,y,0),(x,y,z),12,pool)
-    rod((x,y,0),(x,y,18),17,mint)
-block((238,144,198),(104,152,24),pool,9)
-block((237,144,208),(98,143,8),honey)
-for i in range(6):
-    r=i/5
-    block((78+121*r,38+106*r,17+183*r),(33,125,13),apricot if i%2 else honey,5)
-for side in (-1,1):
-    y=144+side*66
-    rod((63,38+side*66,8),(209,y,203),11,pool,side<0)
-    rod((207,y,191),(207,y,271),10,mint,side<0)
-    rod((207,y,271),(271,y,271),10,mint,side<0)
-    rod((271,y,271),(271,y,205),10,mint,side<0)
-    for x in (207,271):
-        ball((x,y,271),(11,11,11),mint,side<0)
-        ball((x,y-9,271),(6,4,6),vanilla,side<0)
-    if side==1:
-        rod((73,38+side*66,35),(207,y,270),8,mint)
-        rod((73,38+side*66,14),(73,38+side*66,35),8,mint)
-        ball((73,38+side*66,35),(8,8,8),mint)
-chute(0,130,-13,0,honey)
-for side in (1,-1):
-    front = side<0
-    chute(side*64,24,-23,27,melon,front)
-    chute(side*64,25,20,31,apricot,front)
-    for t in (.045,.17,.84,.96):
-        u=t*t*(3-2*t)
-        x,y,z=273+459*t,144-120*u+side*(64*(1+.23*u)+12),218-178*u
-        ball((x,y,z),(8,4,8),vanilla,front)
-        ball((x,y+side*3,z),(4,2,4),apricot,front)
+# Six shallow treads. The sixth is flush with the transfer platform.
+for x, y, z in [(344, 4, 157), (344, 74, 157), (399, 4, 157), (399, 74, 157),
+                (214, 15, 76), (554, 17.5, 84), (683, -4, 12)]:
+    rod((x, y, 0), (x, y, z), 8, pool)
+    rod((x, y, 0), (x, y, 10), 12, mint)
+block((370, 39, 151), (86, 96, 15), pool, 5)
+block((370, 39, 161), (84, 92, 8), honey, 3)
+for i in range(1, 6):
+    x, y, z = step(i)
+    block((x, y, z-5), (46, 88, 10), apricot if i % 2 else honey, 4)
+for side in (-1, 1):
+    near_side = side < 0
+    edge = side*42
+    rod((93, -6+edge, 6), (346, 39+edge, 149), 6, pool, near_side)
+    # The handrail runs along the outside of the steps, clear of each sole.
+    for i in (1, 3, 6):
+        x, y, z = step(i)
+        rod((x, y+edge, z-9), (x, y+edge, z+83), 4.5, pool, near_side)
+        ball((x, y+edge, z+83), (6, 6, 6), mint, near_side)
+        ball((x, y+edge-4, z+83), (3, 3, 3), vanilla, near_side)
+    rod((122, -1+edge, 113), (352, 39+edge, 248), 5, mint, near_side)
+    rod((352, 39+edge, 248), (396, 39+edge, 248), 5, mint, near_side)
+    rod((396, 39+edge, 248), (396, 39+edge, 159), 5, mint, near_side)
+    ball((396, 39+edge, 248), (6, 6, 6), mint, near_side)
 
-# Paint a series of inlaid stars on the outer panel.
+chute(0, 74, -9, 0, honey)
+for side in (1, -1):
+    front = side < 0
+    chute(side*37, 10, -10, 13, melon, front)
+    chute(side*37, 11, 10, 16, apricot, front)
+    for t in (.04, .96):
+        x, y, z = path(t)
+        ball((x, y+side*42, z+1), (4, 2, 4), vanilla, front)
 for n in range(5):
-    u = .31 + n*.096
-    r = u*u*(3-2*u)
-    x,y,z = 273+459*u, 144-120*r-64*(1+.23*r)-13, 214-178*r
-    verts = [point(x,y-2,z)]
+    x, y, z = path(.18 + n*.16)
+    y -= 43
+    verts = [point(x, y, z)]
     for j in range(10):
-        a=pi*j/5
-        radius=14 if j%2==0 else 6.4
-        verts.append(point(x+radius*sin(a),y-.65*radius*sin(a),z+radius*cos(a)))
-    mesh=bpy.data.meshes.new('Star')
-    mesh.from_pydata(verts,[],[(0,(j+1)%10+1,j+1) for j in range(10)])
-    star=bpy.data.objects.new('Star',mesh)
+        a = pi*j/5
+        radius = 7 if j % 2 == 0 else 3.3
+        verts.append(point(x+radius*sin(a), y, z+radius*cos(a)))
+    mesh = bpy.data.meshes.new('Star')
+    mesh.from_pydata(verts, [], [(0, j+1, (j+1) % 10+1) for j in range(10)])
+    star = bpy.data.objects.new('Star', mesh)
     scene.collection.objects.link(star)
-    finish(star,vanilla,front=True)
+    finish(star, vanilla, front=True)
 
 # Keep indirect illumination and cast shadows in both passes.
 for name, foreground in [('track',False),('rail',True)]:
@@ -212,3 +219,95 @@ for name, foreground in [('track',False),('rail',True)]:
             obj.is_holdout = foreground and obj not in near
     scene.render.filepath=str(Path('play',name+'.png').resolve())
     bpy.ops.render.render(write_still=True)
+
+
+# Individual moving props share the camera angle, materials and light rig.
+# Each origin is the contact plane, in stage pixels from the top of the PNG.
+def prop(w, h, origin):
+    for obj in list(scene.objects):
+        if obj.type == 'MESH':
+            bpy.data.objects.remove(obj, do_unlink=True)
+    near.clear()
+    scene.render.resolution_x, scene.render.resolution_y = 2*w, 2*h
+    cam.data.ortho_scale = w/100
+    cam.location.z = .4*20 + (origin-h/2)/(100*sqrt(.84))
+
+
+def render(name):
+    scene.render.filepath = str(Path('play', name+'.png').resolve())
+    bpy.ops.render.render(write_still=True)
+
+
+prop(360, 160, 48)
+frost = paint('Pale blue', (.66, .86, 1), .64)
+cloud = paint('Sunlit cloud', (.77, .90, 1), .76)
+# A broad, gently crowned cushion under both soles. Smaller billows
+# sit behind the feet and below the front edge, leaving the top clear.
+ball((432, 0, -41), (163, 86, 45), cloud)
+for i in range(-2, 3):
+    x = 432 + 59*i
+    radius = 48 - i*i*3
+    ball((x, 36, -14-6*i*i), (radius, 43, 43), cloud)
+    ball((x, -55, -49+3*i*i), (radius, 42, 36), cloud)
+for side in (-1, 1):
+    ball((432+side*141, 1, -31), (37, 42, 30), cloud)
+ball((432, 0, -27), (148, 89, 28), cloud)
+# Fuse the billows into a single soft surface without hard intersection seams.
+bpy.ops.object.select_all(action='DESELECT')
+for obj in scene.objects:
+    obj.select_set(obj.type == 'MESH')
+bpy.ops.object.join()
+puff = bpy.context.object
+bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+puff.data.remesh_voxel_size = .018
+bpy.ops.object.voxel_remesh()
+smooth = puff.modifiers.new('Soften', 'SMOOTH')
+smooth.factor, smooth.iterations = .84, 15
+bpy.ops.object.shade_smooth()
+render('cumulus')
+
+prop(152, 48, 20)
+block((432, 0, -5), (136, 56, 13), pool, 6)
+block((432, 0, 1), (134, 55, 6), mint, 3)
+for side in (-1, 1):
+    ball((432+side*55, -28, -5), (4, 2, 4), honey)
+render('seat')
+
+prop(464, 94, 47)
+ball((432, 0, -9), (225, 78, 24), pool)
+ball((432, 0, -3), (225, 78, 23), mint)
+ball((432, 0, 1), (220, 73, 21), frost)
+render('cushion')
+
+prop(864, 576, 435)
+# Projected trampoline ring. The live membrane and its contact shadow
+# are drawn between the rear arc and the near padded edge.
+for x, y in [(-236, 72), (236, 72), (-236, -72), (236, -72), (-110, -115), (110, -115)]:
+    rod((432+x, y, -5), (432+1.06*x, y, -83), 11, pool)
+    rod((432+1.06*x, y, -74), (432+1.06*x, y, -86), 15, mint)
+for z, tube, mat in [(-16, 25, pool), (0, 23, mint), (5, 19, honey)]:
+    bpy.ops.mesh.primitive_torus_add(major_radius=2.91, minor_radius=tube/100,
+                                     major_segments=144, minor_segments=28,
+                                     location=point(432, 0, z))
+    ring = bpy.context.object
+    ring.scale.y = .46
+    finish(ring, mat)
+ball((432, 0, -6), (283, 132, 6), pool)
+render('trampoline')
+
+prop(864, 176, 84)
+sand = paint('Fine sand', (.98, .65, .27), .86)
+dune = paint('Damp sand', (.81, .42, .16), .78)
+ball((432, 0, -15), (383, 158, 19), dune)
+ball((432, 0, -9), (380, 156, 19), sand)
+for j in range(11):
+    x = (j-5)*70
+    y = -108 + .00082*x*x
+    ball((432+x, y, -13), (55, 51, 18), dune)
+    ball((432+x, y, -8), (53, 47, 19), sand)
+render('beach')
+
+prop(168, 72, 38)
+ball((432, 0, -4), (80, 54, 18), pool)
+ball((432, 0, 0), (80, 55, 20), vanilla)
+render('pillow')

@@ -124,16 +124,22 @@ func (s *Stage) starRim(c *gg.Context, t float64) {
 			x := anchor + 23*math.Sin(2*pi*u/120)
 			y := 412 + 14*math.Cos(4*pi*u/120) + 10*beat(u, 58, 65, 78)
 			for _, off := range []float64{-144, 144} {
-				bar(c, gold, 4, anchor+off, 7, x+off, y+34)
+				tube(c, anchor+off, 7, x+off, y+34, 7, 0x995326, 0xffb644, 0xffea9b)
 				bolt(c, anchor+off, 8)
 			}
-			cloud(c, x, y+81)
 			im := s.cel(i, pose.key, pose.cell)
 			zoom := min(pose.height/float64(im.Rect.Dy()), 304./float64(im.Rect.Dx()))
-			cx := x - min(38., max(-38., zoom*celSoleOffset(im)))
-			drawCel(c, im, cx, y, zoom*float64(im.Rect.Dy()), 1)
+			cloudRider(c, im, point{x, y}, zoom, 1, beat(u, 58, 65, 78))
 			arc := ease((u - 11) / 32)
-			at := point{x + 100, y - 243}
+			// Target the reaching drawing, not the changing width of
+			// the anticipation poses or a fixed distance from the body.
+			reach := exposed(cloudStrip, 43)
+			hand := s.cel(i, reach.key, reach.cell)
+			w, h := float64(hand.Rect.Dx()), float64(hand.Rect.Dy())
+			z := min(reach.height/h, 304/w)
+			room := max(0, 180-z*w/2)
+			offset := min(room, max(-room, z*celSoleOffset(hand)))
+			at := point{x - offset + z*w/2, y - .86*z*h}
 			light := point{x + 26, 32}.to(at, arc)
 			light.x += 36 * math.Sin(pi*arc)
 			rimStar(c, light, 25*ease(u/13)*(1-ease((u-43)/8)), u*.047)
