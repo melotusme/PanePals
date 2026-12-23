@@ -474,6 +474,21 @@ func petBox(at, size pt) image.Rectangle {
 	return image.Rect(int(at.x), int(at.y), int(at.x+size.x), int(at.y+size.y))
 }
 
+func (p *pet) neighbours() []image.Rectangle {
+	var boxes []image.Rectangle
+	for _, other := range pets {
+		if other != nil && other != p && other.shown {
+			boxes = append(boxes, petBox(other.pos, pt{other.w, other.h}))
+		}
+	}
+	return boxes
+}
+
+func (p *pet) makeRoom(work rect) {
+	at := play.FreeSpot(petBox(p.pos, pt{p.w, p.h}), work.box(), p.neighbours())
+	p.pos = pt{int32(at.X), int32(at.Y)}
+}
+
 func (p *pet) meet(cur pt) *meeting {
 	var host *pet
 	for _, other := range pets {
@@ -966,7 +981,8 @@ func (p *pet) play(i int) {
 	if i == 4 {
 		p.step = 18
 		p.dir = 1
-		if p.pos.x > (area.l+area.r)/2 {
+		work := monitor(p.hwnd).Work
+		if p.pos.x+p.w/2 > (work.l+work.r)/2 {
 			p.dir = -1
 		}
 	}
@@ -994,6 +1010,9 @@ func (p *pet) tick() {
 		return
 	}
 	if p.step > 0 {
+		if active != nil {
+			return
+		}
 		area := monitor(p.hwnd).Work
 		width := p.w
 		dx := width / 10
@@ -1003,7 +1022,14 @@ func (p *pet) tick() {
 		if p.pos.x-dx < area.l {
 			p.dir = 1
 		}
-		p.pos.x += int32(p.dir) * dx
+		want := max(area.l-p.pos.x, min(area.r-p.pos.x-width, int32(p.dir)*dx))
+		step := play.WalkStep(petBox(p.pos, pt{p.w, p.h}), int(want), p.neighbours())
+		p.pos.x += int32(step)
+		if step != int(want) {
+			p.play(0)
+			p.draw(0, false)
+			return
+		}
 		p.draw(9+(18-p.step)%6, p.dir < 0)
 		p.step--
 		return
@@ -1447,6 +1473,8 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 		o := pets[cmd-100]
 		o.shown = !o.shown
 		if o.shown {
+			o.makeRoom(monitor(o.hwnd).Work)
+			o.redraw()
 			u("ShowWindow", o.hwnd, 4)
 		} else {
 			u("ShowWindow", o.hwnd, 0)
@@ -1586,6 +1614,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					p.size(m)
 					p.pos.x = max(m.Work.l, min(p.pos.x, m.Work.r-p.w))
 					p.pos.y = max(m.Work.t, min(p.pos.y, m.Work.b-p.h))
+					p.makeRoom(m.Work)
 					p.draw(p.last, false)
 					if link != nil {
 						begin([]*pet{p}, link.Kind, link, false)

@@ -1,0 +1,52 @@
+"""Run the Wayland walk timer without requiring a compositor on the build Mac."""
+import runpy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+gi = Mock()
+gi.repository.Gtk.Application = object
+with patch.dict("sys.modules", {"gi": gi, "gi.repository": gi.repository}), patch("ctypes.CDLL"):
+    desktop = runpy.run_path(str(Path(__file__).resolve().parents[1] / "panepals.py"))
+
+Pet = desktop["Pet"]
+screen = SimpleNamespace(width=1200, height=800)
+spot = desktop["free_spot"]
+assert spot([18, 18], [[18, 18]], screen) == [174, 18]
+assert spot([18, 18], [[18, 18], [174, 18]], screen) == [18, 187]
+assert spot([18, 18], [[174, 18]], screen) == [18, 18]
+
+app = SimpleNamespace(pets=[], meeting=None)
+for key in ("one", "two"):
+    pet = object.__new__(Pet)
+    pet.key, pet.app = key, app
+    pet.window, pet.picture = Mock(), Mock()
+    pet.window.get_visible.return_value = True
+    pet.window.get_display().get_monitors().get_item().get_geometry.return_value = screen
+    pet.dragging, pet.hop_timer, pet.frames = False, 0, list(range(24))
+    app.pets.append(pet)
+
+walker, sleeper = app.pets
+walker.place(205, 18)
+sleeper.place(18, 18)
+walker.action(7)
+sleeper.action(3)
+with patch.dict(Pet.tick.__globals__, save=Mock(), settings={}):
+    sleeper.dragging = True
+    walker.tick()
+    assert walker.pos == [205, 18] and len(walker.seq) == 18
+    sleeper.dragging = False
+    for _ in range(3):
+        walker.tick()
+        assert walker.pos[0] >= sleeper.pos[0] + desktop["PET_W"]
+    assert walker.pos == [174, 18] and walker.seq[0] == 3
+    assert sleeper.sleeping and sleeper.pos == [18, 18]
+    for hidden in (False, True):
+        sleeper.window.get_visible.return_value = not hidden
+        sleeper.place(18, 18 if hidden else 220)
+        walker.place(205, 18)
+        walker.action(7)
+        for _ in range(18):
+            walker.tick()
+        assert walker.pos == [0, 18]
+print("Wayland walking, drag hold, sleeping, visibility and saved positions passed")

@@ -205,6 +205,7 @@ final class Playground: NSImageView {
           NSPoint(x: pos.x - pet.panel.frame.width / 2, y: pos.y - pet.panel.frame.height / 2))
         pet.save()
         pet.resize(reset: false)
+        pet.makeRoom(avoiding: pet.neighbours)
         if let target { play(target.rim.kind, [pet], target: target) }
         return
       }
@@ -242,8 +243,12 @@ final class Playground: NSImageView {
     controller.director.schedule()
     panel.orderOut(nil)
     image = nil
-    for pet in actors where pet.visible { pet.panel.orderFrontRegardless() }
+    let returning = actors
     actors.removeAll()
+    for pet in returning where pet.visible {
+      pet.makeRoom(avoiding: pet.neighbours)
+      pet.panel.orderFrontRegardless()
+    }
   }
   func contains(_ pet: Pet) -> Bool { actors.contains { $0 === pet } }
   private func addExitMenu(_ menu: NSMenu, _ team: [Pet]) {

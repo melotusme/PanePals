@@ -68,6 +68,7 @@ final class Pet: NSImageView {
   let touch = TouchInteraction()
   var dailyMotion: DailyMotion?
   private var dailyTick = 0
+  private var stroll = Stroll(facing: 1)
   var direction = 1
   var key: String { "pet." + packs[index].id }
   var visible: Bool { !prefs.bool(forKey: key + "Hidden") }
@@ -135,7 +136,7 @@ final class Pet: NSImageView {
     queue = Self.poses(n)
     nap = n == 3
     if dailyMotion == .walk {
-      direction = panel.frame.midX > boundsOnScreen.midX ? -1 : 1
+      stroll = Stroll(facing: panel.frame.midX > boundsOnScreen.midX ? -1 : 1)
     }
   }
   func tick(_ time: Double, pointer: CGPoint?) {
@@ -154,25 +155,29 @@ final class Pet: NSImageView {
     guard time >= next else { return }
     if let motion = dailyMotion {
       let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      let elapsed = Double(dailyTick) * 0.04
-      let pose = motion.pose(at: elapsed, reduced: reduced)
       if motion == .walk {
-        let work = boundsOnScreen
-        let frame = panel.frame
-        let last = motion.pose(at: elapsed - 0.04, reduced: reduced)
-        let delta = frame.height * (pose.distance - last.distance)
-        if frame.maxX + delta > work.maxX { direction = -1 }
-        if frame.minX - delta < work.minX { direction = 1 }
-        let x = min(
-          work.maxX - frame.width, max(work.minX, frame.minX + CGFloat(direction) * delta))
-        panel.setFrameOrigin(NSPoint(x: x, y: frame.minY))
+        // Leave the drag target still until the invitation has been resolved.
+        guard !controller.pets.contains(where: { $0.drag != nil }) else { return }
+        let box = panel.frame
+        let step = stroll.advance(box, in: boundsOnScreen, past: neighbours, reduced: reduced)
+        if step.dx != 0 { panel.setFrameOrigin(box.offsetBy(dx: step.dx, dy: 0).origin) }
+        switch step.drawing {
+        case .stride(let pose):
+          image = pose.image(frames, facing: stroll.facing)
+        case .wave(let elapsed):
+          if elapsed == 0 { save() }
+          image = TapReaction(kind: 3, facing: stroll.facing).image(packs[index], elapsed)
+        case .rest:
+          dailyMotion = nil
+          image = frames[0]
+          save()
+        }
+        return
       }
-      image = pose.image(frames, facing: motion == .walk ? direction : 1, jump: packs[index].jump)
+      let elapsed = Double(dailyTick) * 0.04
+      image = motion.pose(at: elapsed, reduced: reduced).image(frames, jump: packs[index].jump)
       dailyTick += 1
-      if elapsed >= motion.duration {
-        dailyMotion = nil
-        if motion == .walk { save() }
-      }
+      if elapsed >= motion.duration { dailyMotion = nil }
       return
     }
     if queue.isEmpty {
@@ -278,6 +283,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     packs = Pack.all(in: packsRoot)
     pets = packs.indices.map(Pet.init)
+    separatePets()
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
@@ -287,13 +293,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       menu.addItem(item)
     }
   }
-  func refresh(_ reset: Bool = false) {
+  func refresh(_ reset: Bool = false, showing pet: Pet? = nil) {
     director.cancel()
     playground.stop()
     for pet in pets {
       pet.drag = nil
       pet.resize(reset: reset)
     }
+    separatePets(showing: pet)
   }
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
   func reviewItem(_ active: Int? = nil, touches: Bool = false) -> Item {
@@ -339,7 +346,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       people.addItem(
         Item("显示" + packs[i].name, pet.visible) {
           prefs.set(pet.visible, forKey: pet.key + "Hidden")
-          self.refresh()
+          self.refresh(showing: pet)
         })
     }
     people.addItem(.separator())
@@ -429,6 +436,7 @@ if CommandLine.arguments.contains("--verify") {
   verifyTouches()
   verifyAnimationReview()
   verifyDailyMotion()
+  verifyWalking()
   testSessions()
   testAlerts()
   try testClaude()

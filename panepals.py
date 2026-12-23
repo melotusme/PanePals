@@ -145,6 +145,28 @@ class Meeting:
             p.last=0
         self.app.meeting=None
 
+PET_W, PET_H = 156, 169
+
+def walk_right(pos, peers):
+    # Layer-shell measures x from the right edge. Only smaller x is ahead.
+    x,y=pos
+    dest=max(0,x-12)
+    limit=max((px+PET_W for px,py in peers if px<=x and abs(py-y)<PET_H),default=0)
+    return min(x,max(dest,limit)), limit>dest
+
+def free_spot(pos, peers, screen):
+    def free(x,y):
+        return all(abs(x-px)>=PET_W or abs(y-py)>=PET_H for px,py in peers)
+    x,y=pos
+    if free(x,y):
+        return pos
+    candidates=[]
+    for px,py in peers:
+        for a,b in ((px-PET_W,y),(px+PET_W,y),(x,py-PET_H),(x,py+PET_H)):
+            if 0<=a<=screen.width-172 and 0<=b<=screen.height-210 and free(a,b):
+                candidates.append([a,b])
+    return min(candidates,key=lambda p:(p[0]-x)**2+(p[1]-y)**2,default=pos)
+
 class Pet:
     def __init__(self, app, i):
         self.index=i
@@ -162,8 +184,8 @@ class Pet:
         for edge in (Layer.Edge.RIGHT,Layer.Edge.BOTTOM):
             Layer.set_anchor(w,edge,True)
         self.picture=Gtk.Image.new_from_paintable(self.frames[0])
-        self.picture.set_pixel_size(156)
-        self.picture.set_size_request(156,169)
+        self.picture.set_pixel_size(PET_W)
+        self.picture.set_size_request(PET_W,PET_H)
         self.picture.set_tooltip_text(self.name+" · 单击互动，拖动移动，右键菜单")
         w.set_child(self.picture)
         self.drag=Gtk.GestureDrag.new()
@@ -179,7 +201,7 @@ class Pet:
         self.pop=Gtk.Popover()
         self.pop.set_parent(self.picture)
         self.pop.set_position(Gtk.PositionType.TOP)
-        self.pos=settings.get(self.key,[18+i*154,18])
+        self.pos=settings.get(self.key,[18+i*PET_W,18])
         self.place(*self.pos)
         self.sleeping=False
         self.dragging=False
@@ -192,6 +214,22 @@ class Pet:
         self.pos=[max(0,min(round(x),monitor.width-172)),max(0,min(round(y),monitor.height-210))]
         Layer.set_margin(self.window,Layer.Edge.RIGHT,self.pos[0])
         Layer.set_margin(self.window,Layer.Edge.BOTTOM,self.pos[1])
+
+    def neighbours(self):
+        return [p.pos for p in self.app.pets if p is not self and p.window.get_visible()]
+
+    def make_room(self):
+        screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
+        spot=free_spot(self.pos,self.neighbours(),screen)
+        if spot!=self.pos:
+            self.place(*spot)
+            settings[self.key]=self.pos
+            save()
+
+    def toggle_visible(self):
+        if not self.window.get_visible():
+            self.make_room()
+        self.window.set_visible(not self.window.get_visible())
 
     def begin(self,g,x,y):
         if self.app.meeting:
@@ -242,6 +280,7 @@ class Pet:
             if other:
                 Meeting(other,self)
                 return
+            self.make_room()
             settings[self.key]=self.pos
             save()
             screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
@@ -315,10 +354,16 @@ class Pet:
             return True
         now=time.monotonic()
         if self.seq:
+            if 9<=self.seq[0]<=14 and any(p.dragging for p in self.app.pets):
+                return True
             pose=self.seq.pop(0)
             if 9<=pose<=14:
-                self.place(self.pos[0]-min(12,self.pos[0]),self.pos[1])
-                if not self.seq:
+                x,blocked=walk_right(self.pos,self.neighbours())
+                self.place(x,self.pos[1])
+                if blocked:
+                    self.action(0)
+                    pose=0
+                if blocked or not self.seq:
                     settings[self.key]=self.pos
                     save()
         elif self.sleeping:
@@ -360,7 +405,7 @@ class Pet:
         target=section("角色与形象")
         for other in self.app.pets:
             if other is not self:
-                item(("隐藏" if other.window.get_visible() else "显示")+other.name,lambda other=other:other.window.set_visible(not other.window.get_visible()))
+                item(("隐藏" if other.window.get_visible() else "显示")+other.name,other.toggle_visible)
         item("打开形象目录（重启载入）", lambda:subprocess.Popen(["xdg-open",str(BASE/"Packs")]))
         target=section("设置与提醒")
         item(("✓ " if settings.get("auto",True) else "")+"后台自动更新 · "+VERSION,self.app.toggle_updates)
@@ -376,7 +421,9 @@ class Pet:
 class Desktop(Gtk.Application):
     def do_activate(self):
         if hasattr(self,"pets"):
-            for pet in self.pets:pet.window.present()
+            for pet in self.pets:
+                pet.make_room()
+                pet.window.present()
             return
         if not Layer.is_supported():
             raise RuntimeError("Wayland layer shell unavailable")
@@ -387,7 +434,9 @@ class Desktop(Gtk.Application):
         self.turn=0
         self.packs=load()
         self.pets=[Pet(self,i) for i in range(len(self.packs))]
-        for p in self.pets:p.window.present()
+        for p in self.pets:
+            p.make_room()
+            p.window.present()
         self.toast=Gtk.ApplicationWindow(application=self)
         self.toast.set_decorated(False)
         self.toast.add_css_class("pet")
@@ -409,7 +458,9 @@ class Desktop(Gtk.Application):
 
     def reset(self):
         for p in self.pets:
-            p.place(18+p.index*154,18)
+            p.place(18+p.index*PET_W,18)
+        for p in self.pets:
+            p.make_room()
             settings[p.key]=p.pos
         save()
 

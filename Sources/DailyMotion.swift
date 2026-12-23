@@ -98,17 +98,17 @@ enum DailyMotion: Int {
 
   var duration: Double { self == .walk ? 2.16 : Double(JumpPoses.count) / JumpPoses.fps }
   static let strideDistance = 18.0 * 0.085
+  static func walkDuration(steps: Int) -> Double { walk.duration * Double(steps) / 18 }
 
-  func pose(at seconds: Double, reduced: Bool) -> Pose {
-    let t = max(0, min(duration, seconds))
+  func pose(at seconds: Double, reduced: Bool, steps: Int = 18) -> Pose {
     if self == .walk {
       // Accelerate and brake over the first and last two steps. Match feet
       // to distance rather than time, with a small rise over the planted leg.
-      let u = t / duration
+      let u = min(1, max(0, seconds / Self.walkDuration(steps: steps)))
       let ramp = 0.1
       let end = min(u, 1 - u)
       let progress = (end < ramp ? end * end / (2 * ramp) : end - ramp / 2) / (1 - ramp)
-      let phase = 18 * (u <= 0.5 ? progress : 1 - progress)
+      let phase = Double(steps) * (u <= 0.5 ? progress : 1 - progress)
       let lift = reduced ? 0 : 0.012 * pow(sin(.pi * phase / 3), 2)
       return Pose(
         slot: 9 + Int(phase.rounded()) % 6,
@@ -116,6 +116,7 @@ enum DailyMotion: Int {
     }
 
     // Sample the same single forward pass in the menu, gestures and review.
+    let t = max(0, min(duration, seconds))
     let i = min(JumpPoses.count - 1, Int(t * JumpPoses.fps + 1e-8))
     let flight = JumpPoses.flight(t / duration)
     // Packs without the sequence keep their intact, original poses.

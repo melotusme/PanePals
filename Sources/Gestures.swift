@@ -51,6 +51,11 @@ final class PetGesture {
   private var pending: DispatchWorkItem?
   private var motion: Motion?
   var jumping: Bool { motion?.steps == 0 }
+  func footprint(_ box: CGRect) -> CGRect {
+    guard let motion, motion.steps == 0 else { return box }
+    // Keep the landing spot clear even at the top of a jump.
+    return box.union(CGRect(origin: motion.start, size: box.size))
+  }
   var active: Bool { motion != nil || pending != nil || response != nil }
   private var response: (reaction: TapReaction, start: Double)?
   private struct Motion {
@@ -187,6 +192,7 @@ final class PetGesture {
           actor.next = ProcessInfo.processInfo.systemUptime + 1.25
         }
       }
+      if mode == .normal { pet.makeRoom(avoiding: pet.neighbours) }
       if let target { controller.playground.play(target.rim.kind, [pet], target: target) }
       return
     }
@@ -279,7 +285,10 @@ final class PetGesture {
         at: t * m.duration, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
       pet.image = pose.image(pet.frames, jump: packs[pet.index].jump)
     } else {
-      pet.panel.setFrameOrigin(CGPoint(x: m.start.x + m.dx * t * t * (3 - 2 * t), y: m.start.y))
+      let box = pet.panel.frame
+      let dx = m.start.x + m.dx * t * t * (3 - 2 * t) - box.minX
+      let step = WalkSpace.travel(dx, from: box, past: pet.neighbours)
+      pet.panel.setFrameOrigin(box.offsetBy(dx: step, dy: 0).origin)
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)
     }
     if t >= 1 {
