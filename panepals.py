@@ -151,8 +151,9 @@ def walk_right(pos, peers):
     # Layer-shell measures x from the right edge. Only smaller x is ahead.
     x,y=pos
     dest=max(0,x-12)
-    limit=max((px+PET_W for px,py in peers if px<=x and abs(py-y)<PET_H),default=0)
-    return min(x,max(dest,limit)), limit>dest
+    ahead=((px+PET_W,i) for i,(px,py) in enumerate(peers) if px<=x and abs(py-y)<PET_H)
+    limit,index=max(ahead,default=(0,None))
+    return min(x,max(dest,limit)), index if limit>dest else None
 
 def free_spot(pos, peers, screen):
     def free(x,y):
@@ -216,11 +217,11 @@ class Pet:
         Layer.set_margin(self.window,Layer.Edge.BOTTOM,self.pos[1])
 
     def neighbours(self):
-        return [p.pos for p in self.app.pets if p is not self and p.window.get_visible()]
+        return [p for p in self.app.pets if p is not self and p.window.get_visible()]
 
     def make_room(self):
         screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
-        spot=free_spot(self.pos,self.neighbours(),screen)
+        spot=free_spot(self.pos,[p.pos for p in self.neighbours()],screen)
         if spot!=self.pos:
             self.place(*spot)
             settings[self.key]=self.pos
@@ -326,6 +327,7 @@ class Pet:
             GLib.source_remove(self.hop_timer)
             self.hop_timer=0
         self.sleeping=n==3
+        self.mirror_wave=False
         self.seq=sequences[n]
         self.next_event=time.monotonic()+random.uniform(24,50)
         self.blink=time.monotonic()+random.uniform(2,5)
@@ -347,6 +349,14 @@ class Pet:
         self.hop_index+=1
         return True
 
+    def wave_back(self):
+        if (self.sleeping or self.dragging or self.hop_timer or self.seq or self.last not in (0,1)
+                or (self.app.meeting and self in self.app.meeting.pair)):
+            return
+        self.action(0)
+        self.mirror_wave=self.key=="sprout"
+        self.seq=[0,0,3,3,4,4,3,4,4,3,2,2,2]
+
     def tick(self):
         if self.dragging or (self.app.meeting and self in self.app.meeting.pair):
             return True
@@ -358,12 +368,15 @@ class Pet:
                 return True
             pose=self.seq.pop(0)
             if 9<=pose<=14:
-                x,blocked=walk_right(self.pos,self.neighbours())
+                peers=self.neighbours()
+                x,blocker=walk_right(self.pos,[p.pos for p in peers])
                 self.place(x,self.pos[1])
-                if blocked:
+                if blocker is not None:
+                    peers[blocker].wave_back()
                     self.action(0)
+                    self.mirror_wave=self.key!="sprout"
                     pose=0
-                if blocked or not self.seq:
+                if blocker is not None or not self.seq:
                     settings[self.key]=self.pos
                     save()
         elif self.sleeping:
@@ -377,7 +390,10 @@ class Pet:
         else:
             pose=0
         if self.last!=pose:
-            self.picture.set_from_paintable(self.frames[pose])
+            frame=self.frames[pose]
+            if self.mirror_wave and pose in (3,4):
+                frame=Gdk.Texture.new_for_pixbuf(Gdk.pixbuf_get_from_texture(frame).flip(True))
+            self.picture.set_from_paintable(frame)
             self.last=pose
         return True
 

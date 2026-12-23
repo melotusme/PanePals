@@ -84,6 +84,7 @@ final class PetGesture {
     if let motion, motion.height > 0 { pet.panel.setFrameOrigin(motion.start) }
     motion = nil
     response = nil
+    pet.seatedWave = nil
     pet.touch.reset()
   }
 
@@ -287,7 +288,7 @@ final class PetGesture {
     } else {
       let box = pet.panel.frame
       let dx = m.start.x + m.dx * t * t * (3 - 2 * t) - box.minX
-      let step = WalkSpace.travel(dx, from: box, past: pet.neighbours)
+      let step = WalkSpace.step(dx, from: box, past: pet.neighbours).dx
       pet.panel.setFrameOrigin(box.offsetBy(dx: step, dy: 0).origin)
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)
     }

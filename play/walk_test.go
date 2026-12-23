@@ -10,14 +10,15 @@ func TestWalkStep(t *testing.T) {
 	right := box.Add(image.Pt(108, -50))
 	left := box.Add(image.Pt(-100, 0))
 	others := []image.Rectangle{left, right.Add(image.Pt(130, 0)), right}
-	for _, tc := range []struct{ dx, want int }{{5, 5}, {300, 8}, {-15, 0}, {0, 0}} {
-		if got := WalkStep(box, tc.dx, others); got != tc.want {
-			t.Errorf("step %d = %d, want %d", tc.dx, got, tc.want)
+	for _, tc := range []struct{ dx, want, peer int }{{5, 5, -1}, {300, 8, 2}, {-15, 0, 0}, {0, 0, -1}} {
+		if got, peer := WalkStep(box, tc.dx, others); got != tc.want || peer != tc.peer {
+			t.Errorf("step %d = (%d,%d), want (%d,%d)", tc.dx, got, peer, tc.want, tc.peer)
 		}
 	}
-	if WalkStep(right, -12, []image.Rectangle{box}) != -8 ||
-		WalkStep(box, 12, []image.Rectangle{box.Add(image.Pt(105, 110))}) != 12 ||
-		WalkStep(box, -12, []image.Rectangle{right.Add(image.Pt(-20, 0))}) != -12 {
+	back, peer := WalkStep(right, -12, []image.Rectangle{box})
+	across, above := WalkStep(box, 12, []image.Rectangle{box.Add(image.Pt(105, 110))})
+	away, behind := WalkStep(box, -12, []image.Rectangle{right.Add(image.Pt(-20, 0))})
+	if back != -8 || peer != 0 || across != 12 || above != -1 || away != -12 || behind != -1 {
 		t.Fatal("left step, independent row or moving apart")
 	}
 }

@@ -3,16 +3,21 @@ import Cocoa
 enum WalkSpace {
   // Clip the whole step to the closest panel ahead. Testing the destination
   // alone could skip a narrow neighbour during a long or delayed step.
-  static func travel(_ dx: CGFloat, from box: CGRect, past peers: [CGRect]) -> CGFloat {
+  static func step(_ dx: CGFloat, from box: CGRect, past peers: [CGRect])
+    -> (dx: CGFloat, blocker: Int?)
+  {
     var allowed = dx
-    for peer in peers where peer.minY < box.maxY && peer.maxY > box.minY {
+    var blocker: Int?
+    for (index, peer) in peers.enumerated() where peer.minY < box.maxY && peer.maxY > box.minY {
+      let previous = allowed
       if dx > 0 && peer.midX >= box.midX {
         allowed = min(allowed, max(0, peer.minX - box.maxX))
       } else if dx < 0 && peer.midX <= box.midX {
         allowed = max(allowed, min(0, peer.maxX - box.minX))
       }
+      if allowed != previous { blocker = index }
     }
-    return allowed
+    return (allowed, blocker)
   }
 
   // A saved location may predate collision checks. Keep every clear spot,
@@ -70,7 +75,7 @@ struct Stroll {
   init(facing: Int) { self.facing = facing }
 
   enum Drawing {
-    case stride(DailyMotion.Pose), wave(Double), rest
+    case stride(DailyMotion.Pose), wave(Double, partner: Int? = nil), rest
   }
 
   mutating func advance(_ box: CGRect, in work: CGRect, past peers: [CGRect], reduced: Bool)
@@ -96,11 +101,11 @@ struct Stroll {
     let right = max(0, work.maxX - box.maxX)
     if phase == .walking && (facing > 0 ? right : left) < distance { facing = -facing }
     let dx = min(right, max(-left, CGFloat(facing) * distance))
-    let allowed = WalkSpace.travel(dx, from: box, past: peers)
-    if allowed != dx && phase == .walking && !reduced {
+    let (allowed, blocker) = WalkSpace.step(dx, from: box, past: peers)
+    if let blocker, phase == .walking && !reduced {
       phase = .waving
       tick = 1
-      return (allowed, .wave(0))
+      return (allowed, .wave(0, partner: blocker))
     }
     tick += 1
     if allowed != dx || abs(dx) < distance || t >= DailyMotion.walkDuration(steps: steps) {
@@ -111,14 +116,50 @@ struct Stroll {
   }
 }
 
+// Reply with the seated drawings. Only the raised hand changes sides.
+struct SeatedWave {
+  let start: Double
+  let mirror: Bool
+
+  init(at now: Double, facing: Int, sprout: Bool) {
+    start = now
+    mirror = facing != (sprout ? 1 : -1)
+  }
+
+  func pose(at now: Double) -> (slot: Int, facing: Int)? {
+    let t = now - start
+    if t < 0.16 { return (0, 1) }
+    if t >= 1.28 { return nil }
+    if t >= 1.0 { return (2, 1) }
+    let slot = (0.32..<0.52).contains(t) || (0.68..<0.84).contains(t) ? 4 : 3
+    return (slot, mirror ? -1 : 1)
+  }
+}
+
 extension Pet {
-  var neighbours: [CGRect] {
-    controller.pets.compactMap { other in
-      guard other !== self, other.visible, !controller.playground.contains(other) else { return nil }
-      let box = other.panel.frame
-      if other.drag != nil { return CGRect(origin: other.start, size: box.size) }
-      return other.gesture.footprint(box)
-    }
+  var walkingPeers: [Pet] {
+    controller.pets.filter { $0 !== self && $0.visible && !controller.playground.contains($0) }
+  }
+
+  var walkingFrame: CGRect {
+    let box = panel.frame
+    if drag != nil { return CGRect(origin: start, size: box.size) }
+    return gesture.footprint(box)
+  }
+
+  var neighbours: [CGRect] { walkingPeers.map(\.walkingFrame) }
+
+  func waveBack(facing: Int, at now: Double) {
+    // The idle loop alternates a long seated hold with a single blink.
+    guard !nap, drag == nil, !gesture.active, !touch.active, dailyMotion == nil,
+      seatedWave == nil, image === frames[0] || image === frames[1],
+      queue.isEmpty || (queue.count == 1 && queue[0].0 == 1)
+    else { return }
+    seatedWave = SeatedWave(at: now, facing: facing, sprout: packs[index].id == "sprout")
+    queue = []
+    next = 0
+    surprise = max(surprise, now + 4)
+    greetAfter = max(greetAfter, now + 2)
   }
 
   func makeRoom(avoiding peers: [CGRect]) {

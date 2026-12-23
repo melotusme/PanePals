@@ -69,6 +69,7 @@ final class Pet: NSImageView {
   var dailyMotion: DailyMotion?
   private var dailyTick = 0
   private var stroll = Stroll(facing: 1)
+  var seatedWave: SeatedWave?
   var direction = 1
   var key: String { "pet." + packs[index].id }
   var visible: Bool { !prefs.bool(forKey: key + "Hidden") }
@@ -129,6 +130,7 @@ final class Pet: NSImageView {
   }
   func performAction(_ n: Int) {
     touch.reset()
+    seatedWave = nil
     dailyMotion = DailyMotion(rawValue: n)
     dailyTick = 0
     next = 0
@@ -141,7 +143,20 @@ final class Pet: NSImageView {
   }
   func tick(_ time: Double, pointer: CGPoint?) {
     guard visible, drag == nil, !gesture.animate(self, time) else { return }
-    if touch.tick(self, time, pointer: pointer) { return }
+    if touch.tick(self, time, pointer: pointer) {
+      seatedWave = nil
+      return
+    }
+    if let seatedWave {
+      if let pose = seatedWave.pose(at: time) {
+        image = DailyMotion.Pose(slot: pose.slot).image(frames, facing: pose.facing)
+      } else {
+        self.seatedWave = nil
+        image = frames[0]
+        next = time + 0.18
+      }
+      return
+    }
     if controller.director.mode >= 2 && !nap && dailyMotion == nil && queue.count < 2
       && !controller.playground.playing
     {
@@ -159,13 +174,18 @@ final class Pet: NSImageView {
         // Leave the drag target still until the invitation has been resolved.
         guard !controller.pets.contains(where: { $0.drag != nil }) else { return }
         let box = panel.frame
-        let step = stroll.advance(box, in: boundsOnScreen, past: neighbours, reduced: reduced)
+        let peers = walkingPeers
+        let step = stroll.advance(
+          box, in: boundsOnScreen, past: peers.map(\.walkingFrame), reduced: reduced)
         if step.dx != 0 { panel.setFrameOrigin(box.offsetBy(dx: step.dx, dy: 0).origin) }
         switch step.drawing {
         case .stride(let pose):
           image = pose.image(frames, facing: stroll.facing)
-        case .wave(let elapsed):
-          if elapsed == 0 { save() }
+        case .wave(let elapsed, let partner):
+          if let partner {
+            save()
+            peers[partner].waveBack(facing: -stroll.facing, at: time)
+          }
           image = TapReaction(kind: 3, facing: stroll.facing).image(packs[index], elapsed)
         case .rest:
           dailyMotion = nil

@@ -482,7 +482,7 @@ final class Director {
     guard !visible.isEmpty,
       visible.allSatisfy({
         !$0.nap && !$0.gesture.active && !$0.touch.active && $0.drag == nil && $0.dailyMotion == nil
-          && $0.queue.count <= 2
+          && $0.seatedWave == nil && $0.queue.count <= 2
       }),
       !controller.alerts.showing
     else { return }

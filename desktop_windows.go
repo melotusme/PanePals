@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -86,6 +87,7 @@ type pet struct {
 	last            int
 	tap             []image.Image
 	tapLeft         bool
+	mirrorWave      bool
 	jump            []*image.RGBA
 	jumpFrame       int // 1-based while playing, zero for the normal pose sequence
 }
@@ -474,18 +476,19 @@ func petBox(at, size pt) image.Rectangle {
 	return image.Rect(int(at.x), int(at.y), int(at.x+size.x), int(at.y+size.y))
 }
 
-func (p *pet) neighbours() []image.Rectangle {
-	var boxes []image.Rectangle
+func (p *pet) neighbours() (boxes []image.Rectangle, peers []*pet) {
 	for _, other := range pets {
 		if other != nil && other != p && other.shown {
 			boxes = append(boxes, petBox(other.pos, pt{other.w, other.h}))
+			peers = append(peers, other)
 		}
 	}
-	return boxes
+	return boxes, peers
 }
 
 func (p *pet) makeRoom(work rect) {
-	at := play.FreeSpot(petBox(p.pos, pt{p.w, p.h}), work.box(), p.neighbours())
+	boxes, _ := p.neighbours()
+	at := play.FreeSpot(petBox(p.pos, pt{p.w, p.h}), work.box(), boxes)
 	p.pos = pt{int32(at.X), int32(at.Y)}
 }
 
@@ -959,6 +962,7 @@ func (p *pet) react(at pt) {
 }
 func (p *pet) play(i int) {
 	p.stopTap()
+	p.mirrorWave = false
 	p.step = 0
 	p.wait = 0
 	p.nap = i == 3
@@ -987,6 +991,16 @@ func (p *pet) play(i int) {
 		}
 	}
 }
+func (p *pet) waveBack(facing int) {
+	if p.nap || p.step != 0 || p.jumpFrame != 0 || len(p.tap) != 0 || len(p.seq) != 0 || p.last > 1 ||
+		(current != nil && slices.Contains(current.actors, p)) {
+		return
+	}
+	p.play(0)
+	p.mirrorWave = (facing > 0) != (names[p.idx] == "sprout")
+	p.seq = []int{0, 3, 4, 3, 4, 3, 2, 2}
+}
+
 func (p *pet) tick() {
 	if !p.shown {
 		return
@@ -1023,10 +1037,13 @@ func (p *pet) tick() {
 			p.dir = 1
 		}
 		want := max(area.l-p.pos.x, min(area.r-p.pos.x-width, int32(p.dir)*dx))
-		step := play.WalkStep(petBox(p.pos, pt{p.w, p.h}), int(want), p.neighbours())
+		boxes, peers := p.neighbours()
+		step, blocker := play.WalkStep(petBox(p.pos, pt{p.w, p.h}), int(want), boxes)
 		p.pos.x += int32(step)
-		if step != int(want) {
+		if blocker >= 0 {
+			peers[blocker].waveBack(-p.dir)
 			p.play(0)
+			p.mirrorWave = (p.dir > 0) != (names[p.idx] == "sprout")
 			p.draw(0, false)
 			return
 		}
@@ -1035,7 +1052,8 @@ func (p *pet) tick() {
 		return
 	}
 	if len(p.seq) > 0 {
-		p.draw(p.seq[0], false)
+		slot := p.seq[0]
+		p.draw(slot, p.mirrorWave && (slot == 3 || slot == 4))
 		p.seq = p.seq[1:]
 		return
 	}

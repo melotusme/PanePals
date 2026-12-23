@@ -41,6 +41,22 @@ with patch.dict(Pet.tick.__globals__, save=Mock(), settings={}):
         assert walker.pos[0] >= sleeper.pos[0] + desktop["PET_W"]
     assert walker.pos == [174, 18] and walker.seq[0] == 3
     assert sleeper.sleeping and sleeper.pos == [18, 18]
+    assert desktop["walk_right"]([205,18], [[1,18], [48,18], [50,220]]) == (204,1)
+    sitter = sleeper
+    sitter.sleeping, sitter.seq, sitter.last = False, [], 0
+    walker.action(7)
+    walker.tick()
+    assert sitter.seq[:3] == [0,0,3] and not sitter.mirror_wave and walker.mirror_wave
+    poses = []
+    for _ in range(14):
+        sitter.tick()
+        poses.append(sitter.last)
+    assert poses.count(4) == 4 and poses[-2:] == [2,0] and sitter.pos == [18,18]
+    sitter.action(5)
+    drawing = sitter.seq[:]
+    walker.action(7)
+    walker.tick()
+    assert sitter.seq == drawing
     for hidden in (False, True):
         sleeper.window.get_visible.return_value = not hidden
         sleeper.place(18, 18 if hidden else 220)
