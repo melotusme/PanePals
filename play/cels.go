@@ -160,8 +160,8 @@ func (s *Stage) hasCels() bool {
 	if s.Kind < 0 || s.Kind >= SceneCount || len(s.Cast) == 0 || len(sceneSheets[s.Kind]) == 0 {
 		return false
 	}
-	for _, key := range sceneSheets[s.Kind] {
-		for i := range s.Cast {
+	for i := range s.Cast {
+		for _, key := range sceneSheets[s.actorKind(i)] {
 			for n := 0; n < 8; n++ {
 				if s.cel(i, key, n) == nil {
 					return false
@@ -228,7 +228,7 @@ func (s *Stage) completeCels() {
 	for i := range s.Cast {
 		f := &s.Cast[i]
 		cache := make(map[int]*image.RGBA)
-		for _, key := range sceneSheets[s.Kind] {
+		for _, key := range sceneSheets[s.actorKind(i)] {
 			for n, slot := range basicCels[key] {
 				if s.cel(i, key, n) != nil {
 					continue

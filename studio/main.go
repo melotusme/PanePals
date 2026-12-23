@@ -8,7 +8,23 @@ import (
 	"github.com/melotusme/PanePals/play"
 	"os"
 	"strconv"
+	"strings"
 )
+
+// The ordinary scene code stays unchanged. A pair of exit codes follows
+// the same order as the two pack paths, so each loads only its own sheet.
+func sceneCodes(mode, code string, count int) (int, int, bool) {
+	left, right, pair := strings.Cut(code, ",")
+	first, err := strconv.Atoi(left)
+	if err != nil || !play.ValidScene(first) {
+		return 0, 0, false
+	}
+	if !pair {
+		return first, 0, mode == "play" || mode == "pin" || mode == "snap"
+	}
+	second, err := strconv.Atoi(right)
+	return first, second, err == nil && mode == "play" && count == 2 && play.IsExit(first) && play.IsExit(second)
+}
 
 func main() {
 	a := os.Args[1:]
@@ -21,17 +37,21 @@ func main() {
 	if len(a) < 3 || len(a) > 4 {
 		os.Exit(2)
 	}
-	n := -1
+	n, second := -1, 0
 	if a[0] != "pair" && a[0] != "orca" {
-		var err error
-		n, err = strconv.Atoi(a[1])
-		if (a[0] != "play" && a[0] != "pin" && a[0] != "snap") || err != nil || !play.ValidScene(n) {
+		var ok bool
+		n, second, ok = sceneCodes(a[0], a[1], len(a)-2)
+		if !ok {
 			os.Exit(2)
 		}
 	}
 	var cast play.Cast
-	for _, dir := range a[2:] {
-		f, err := play.LoadScene(dir, n)
+	for i, dir := range a[2:] {
+		kind := n
+		if i == 1 && second != 0 {
+			kind = second
+		}
+		f, err := play.LoadScene(dir, kind)
 		if err != nil {
 			os.Exit(3)
 		}
@@ -45,7 +65,12 @@ func main() {
 		fmt.Println(path)
 		return
 	}
-	stage := play.New(n, cast)
+	var stage *play.Stage
+	if second != 0 {
+		stage = play.NewDuoExit(n, second, cast)
+	} else {
+		stage = play.New(n, cast)
+	}
 	var source int
 	var seconds float64
 	if _, err := fmt.Sscanf(os.Getenv("PANEPALS_JOIN_SWING"), "%d %f", &source, &seconds); err == nil {

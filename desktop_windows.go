@@ -248,6 +248,7 @@ type preferences struct {
 	Mode     int
 	SnapOff  bool
 	Position play.Position
+	DuoExit  play.DuoExit
 }
 
 var options = preferences{Mode: 2}
@@ -713,7 +714,16 @@ func (s *show) releaseDrag() {
 }
 func (s *show) leave() {
 	s.releaseDrag()
-	if s.scene.Kind >= play.Fly && s.scene.Kind <= play.Garden {
+	if play.IsExit(s.scene.Kind) {
+		stopShow()
+		return
+	}
+	second := ""
+	if len(s.actors) == 2 {
+		second = names[s.actors[1].idx]
+	}
+	next := options.DuoExit.Next(s.scene.Cast, names[s.actors[0].idx], second, &exitDeck)
+	if next == nil {
 		stopShow()
 		return
 	}
@@ -731,7 +741,7 @@ func (s *show) leave() {
 	}
 	s.waitForPartner = false
 	s.solo = nil
-	s.scene = play.New(exitDeck.Draw(play.Fly, play.Garden+1), s.scene.Cast)
+	s.scene = next
 	s.edge = nil
 	s.start = time.Now()
 }
@@ -758,7 +768,7 @@ type show struct {
 
 func (s *show) movable() bool {
 	return !s.automated && (len(s.actors) == 2 || play.Sport(s.scene.Kind)) &&
-		(s.scene.Kind < play.Fly || s.scene.Kind > play.Garden)
+		!play.IsExit(s.scene.Kind)
 }
 func (s *show) positionFree() {
 	frame := image.Rectangle{Min: image.Pt(int(s.pos.x), int(s.pos.y))}
@@ -824,7 +834,14 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
 		cast = append(cast, frames[other.idx])
 		u("ShowWindow", other.hwnd, 0)
 	}
-	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: play.New(kind, cast), start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
+	var scene *play.Stage
+	if play.IsExit(kind) && len(actors) == 2 {
+		// A direct preview always shows the saved pair, even in random or off mode.
+		scene = play.NewDuoExit(kind, options.DuoExit.Action(names[actors[1].idx]), cast)
+	} else {
+		scene = play.New(kind, cast)
+	}
+	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: scene, start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
 	if joining && previous != nil && (previous.actors[0] == p || len(actors) > 1 && actors[1] == previous.actors[0]) {
 		current.pos, current.size, current.bounds = previous.pos, previous.size, previous.bounds
 		age := time.Since(previous.start).Seconds()
@@ -1152,6 +1169,10 @@ func (p *pet) menu() {
 		u("AppendMenuW", parent, flag, id, str(label))
 	}
 	actors := p.participants()
+	exitTeam := actors
+	if current != nil && len(current.actors) == 2 {
+		exitTeam = current.actors
+	}
 	actionsMenu := group(m, "日常动作")
 	for i, name := range []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"} {
 		add(actionsMenu, uintptr(i+1), name, false)
@@ -1227,6 +1248,32 @@ func (p *pet) menu() {
 		height := options.Position.Height
 		add(positions, uintptr(94+i), name, height != nil && *height == float64(i)/2 || height == nil && i == 2)
 	}
+	exitModes := [...]string{"随机", "关闭", "指定组合"}
+	exitActions := [...]string{"踩云", "骑滑板车", "钻花丛"}
+	const exitModeID = 80
+	const exitActionID = exitModeID + len(exitModes)
+	const previewExitID = exitActionID + 2*len(exitActions)
+	if len(exitTeam) == 2 {
+		mode := options.DuoExit.Mode
+		if mode < 0 || mode >= len(exitModes) {
+			mode = play.ExitRandom
+		}
+		exits := group(m, "双人离场 · "+exitModes[mode])
+		for i, label := range exitModes {
+			add(exits, uintptr(exitModeID+i), label, i == mode)
+		}
+		u("AppendMenuW", exits, 2048, 0, 0)
+		for i, actor := range exitTeam {
+			selected := options.DuoExit.Action(names[actor.idx]) - play.Fly
+			sub := group(exits, titles[actor.idx]+" · "+exitActions[selected])
+			for j, label := range exitActions {
+				add(sub, uintptr(exitActionID+i*len(exitActions)+j), label, selected == j)
+			}
+		}
+		if current == nil {
+			add(exits, uintptr(previewExitID), "预览指定组合", false)
+		}
+	}
 	if current != nil && current.movable() {
 		if len(current.actors) == 2 {
 			add(m, 98, "交换分工", false)
@@ -1268,6 +1315,21 @@ func (p *pet) menu() {
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	if exitCmd := int(cmd); len(exitTeam) == 2 && exitCmd >= exitModeID && exitCmd <= previewExitID {
+		switch {
+		case exitCmd == previewExitID:
+			begin(exitTeam, options.DuoExit.Action(names[exitTeam[0].idx]), nil, false)
+			return
+		case exitCmd < exitActionID:
+			options.DuoExit.Mode = exitCmd - exitModeID
+		default:
+			n := exitCmd - exitActionID
+			actor := exitTeam[n/len(exitActions)]
+			options.DuoExit.Set(names[actor.idx], play.Fly+n%len(exitActions))
+		}
+		savePlay()
+		return
+	}
 	if cmd == 98 && current != nil && len(current.actors) == 2 {
 		s := current
 		if s.edge != nil {

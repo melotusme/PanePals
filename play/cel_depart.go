@@ -24,7 +24,24 @@ func flightTime(t float64) float64 {
 	return min(t, .45) + .38*v + .2*v*v + .99*burst*burst
 }
 
+func IsExit(kind int) bool { return kind >= Fly && kind <= Garden }
+
+func NewDuoExit(first, second int, cast Cast) *Stage {
+	if len(cast) != 2 || !IsExit(first) || !IsExit(second) || first == second {
+		return New(first, cast)
+	}
+	return newStage(first, second, cast)
+}
+
+func (s *Stage) actorKind(i int) int {
+	if i == 1 && s.secondExit != 0 {
+		return s.secondExit
+	}
+	return s.Kind
+}
+
 func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
+	var gardenX float64
 	for i := range s.Cast {
 		d := 1. - 2*float64(i)
 		u := t - .21*float64(i)
@@ -32,7 +49,7 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 		if len(s.Cast) > 1 {
 			x -= 170 * d
 		}
-		switch s.Kind {
+		switch s.actorKind(i) {
 		case Fly:
 			flight := flightTime(u)
 			top := cloudCrest(flight, d, len(s.Cast) > 1)
@@ -46,6 +63,7 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 				star(c, top.x+107*math.Cos(v*4), top.y+66+42*v, 15*math.Sin(pi*lift), gold)
 			}
 		case Garden:
+			gardenX = x
 			n := heldCel(u, gardenHolds)
 			frame := s.cel(i, "garden", n)
 			height := 291. * [...]float64{1, .99, .99, .94, .87, .84, .83, .78}[n]
@@ -68,11 +86,23 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 				hedge(c, u, x, 507+360*ease((t-1.92)/.71), growth)
 			}
 		case Scoot:
-			s.celScooter(c, i, t, x)
+			if i == 0 && s.secondExit != 0 {
+				// Mirror the rider and the scooter together, away from the partner.
+				c.Push()
+				c.ScaleAbout(-1, 1, x, 0)
+				s.celScooter(c, i, t, x)
+				c.Pop()
+			} else {
+				s.celScooter(c, i, t, x)
+			}
 		}
 	}
-	if s.Kind == Garden {
-		butterfly(c, t, 432+186*math.Sin(3*t), 107+29*math.Sin(5*t)-184*ease((t-1)/1.58))
+	if gardenX != 0 {
+		x := 432 + 186*math.Sin(3*t)
+		if s.secondExit != 0 {
+			x = gardenX + 100*math.Sin(3*t)
+		}
+		butterfly(c, t, x, 107+29*math.Sin(5*t)-184*ease((t-1)/1.58))
 	}
 }
 

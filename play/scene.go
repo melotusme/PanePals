@@ -48,6 +48,7 @@ const (
 )
 
 type Stage struct {
+	secondExit  int // Set only when the second performer leaves differently.
 	swingPhase  *float64
 	highlight   uint8
 	alternate   bool
@@ -126,8 +127,12 @@ func shade(c *gg.Context, x, y, w float64) {
 	c.Fill()
 }
 func New(kind int, cast Cast) *Stage {
+	return newStage(kind, 0, cast)
+}
+
+func newStage(kind, secondExit int, cast Cast) *Stage {
 	base := BaseScene(kind)
-	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base}
+	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base, secondExit: secondExit}
 	kind = base
 	if !s.hasCels() {
 		s.completeCels()
@@ -207,6 +212,10 @@ func (s *Stage) Duration() float64 {
 	case Dig, Castle, Treasure:
 		return 8.5
 	case Scoot:
+		// A lone rider rolls out on their own side, without crossing the stage.
+		if s.secondExit != 0 {
+			return DepartDuration
+		}
 		return 3.52
 	case Fly, Garden:
 		return DepartDuration
@@ -276,7 +285,7 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 func (s *Stage) Playback(t float64, pin bool) *image.RGBA {
 	im := s.Frame(t)
 	a := 1.
-	if s.Kind >= Fly && s.Kind <= Garden {
+	if IsExit(s.Kind) {
 		a = ease((t + .04) / .22)
 	} else if !pin {
 		a = min(ease((t+.04)/.18), ease((s.Duration()-t)/.24))

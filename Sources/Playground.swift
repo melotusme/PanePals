@@ -43,6 +43,7 @@ final class Playground: NSImageView {
     return false
   }
   private var leaving = false
+  private let duoExit = DuoExit(defaults: prefs)
   private var automated = false
   private var nextFollow = 0.0
   private var startDrag: NSPoint?
@@ -87,11 +88,14 @@ final class Playground: NSImageView {
     if panel.frame != rect { panel.setFrame(rect, display: false) }
   }
   func leave() {
-    if leaving || actors.isEmpty {
+    guard !leaving, !actors.isEmpty,
+      let (first, second) = duoExit.next(
+        actors.map { packs[$0.index].id }, deck: &controller.director.exits)
+    else {
       stop()
       return
     }
-    play(controller.director.exits.draw(15..<18), actors, automated: automated)
+    play(first, actors, automated: automated, secondExit: second)
   }
   static var helper: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Stage") }
   init() {
@@ -222,6 +226,7 @@ final class Playground: NSImageView {
     let menu = NSMenu()
     menu.addItem(controller.reviewItem())
     addSwap(menu)
+    addExitMenu(menu, actors)
     menu.addItem(Item("结束游乐场") { self.stop() })
     NSMenu.popUpContextMenu(menu, with: event, for: self)
   }
@@ -241,6 +246,20 @@ final class Playground: NSImageView {
     actors.removeAll()
   }
   func contains(_ pet: Pet) -> Bool { actors.contains { $0 === pet } }
+  private func addExitMenu(_ menu: NSMenu, _ team: [Pet]) {
+    guard team.count == 2 else { return }
+    let pair = team.map { (id: packs[$0.index].id, name: packs[$0.index].name) }
+    let preview: (() -> Void)? =
+      playing
+      ? nil
+      : {
+        guard !self.playing else { return }
+        self.play(
+          self.duoExit.action(pair[0].id).rawValue, team,
+          secondExit: self.duoExit.action(pair[1].id).rawValue)
+      }
+    duoExit.addMenu(menu, team: pair, preview: preview)
+  }
   func addMenu(_ menu: NSMenu, active: Int?, exports: NSMenu) {
     var selected = controller.pets.filter { $0.visible }
     if let active, let i = selected.firstIndex(where: { $0.index == active }) {
@@ -259,6 +278,7 @@ final class Playground: NSImageView {
       ]
       : soloLabels
     controller.director.add(menu, team)
+    addExitMenu(menu, actors.count == 2 ? actors : team)
     let games = NSMenu()
     let entry = NSMenuItem(
       title: team.count == 2 ? "游乐场 · 双人" : "游乐场 · 单人", action: nil, keyEquivalent: "")
@@ -345,20 +365,21 @@ final class Playground: NSImageView {
   func play(
     _ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false,
     loop: Bool = false,
-    joining: Bool = false, keepStage: Bool = false
+    joining: Bool = false, keepStage: Bool = false, secondExit: Int? = nil
   ) {
     startDrag = nil
     let base = Duet.base(kind)
     soloFrame = nil
     let previous = panel.frame
-    let continuing = (15...17).contains(kind) && playing
+    let isExit = DuoExit.Action(rawValue: kind) != nil
+    let continuing = isExit && playing
     if continuing || keepStage {
       if let p = renderer, p.isRunning { p.terminate() }
       renderer = nil
     } else {
       stop()
     }
-    leaving = (15...17).contains(kind)
+    leaving = isExit
     self.automated = automated
     dock = target
     nextFollow = 0
@@ -366,10 +387,14 @@ final class Playground: NSImageView {
     let p = Process()
     let pipe = Pipe()
     p.executableURL = Self.helper
+    var code = String(kind)
+    if isExit, team.count == 2, let secondExit, kind != secondExit {
+      code += ",\(secondExit)"
+    }
     p.arguments =
       [
         target?.impact == true && !joining
-          ? "snap" : (loop || target?.pinned == true ? "pin" : "play"), String(kind),
+          ? "snap" : (loop || target?.pinned == true ? "pin" : "play"), code,
       ]
       + team.compactMap { packs[$0.index].dir?.path }
     let variableWidth = target?.rim.court == true
