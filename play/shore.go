@@ -18,8 +18,9 @@ func sandbox(c, f *gg.Context) {
 	}
 	// Ridged shells and a pail on the near side of the beach.
 	f.Push()
-	f.Translate(81, 468)
-	f.Rotate(-.15)
+	contact(f, point{78, 500}, 37, 8, 0, .58)
+	f.Translate(78, 454)
+	f.Scale(.86, .86)
 	f.SetHexColor(ink)
 	f.SetLineWidth(5)
 	f.DrawArc(0, 0, 28, pi, 2*pi)
@@ -49,29 +50,36 @@ func sandbox(c, f *gg.Context) {
 }
 
 func sandPit(c *gg.Context, x, depth float64, front bool) {
-	w, h := 30+20*depth, 8+10*depth
-	if !front {
-		oval(c, sandMid, x, 476, w+7, h+3)
-		oval(c, "#AE5C35", x, 476, w, h)
-		oval(c, "#D18241", x, 479, w-3, h-2)
-		oval(c, "#EBA559", x, 481, w-7, h-3)
+	// A recess with a fixed near edge. Only the far wall recedes as
+	// sand is removed. The curved foreground hides the cutting edge
+	// without painting a solid patch over the beach texture.
+	if depth <= 0 {
 		return
 	}
-	// The blade passes behind the raised front edge, exposing the darker
-	// wall on the back of the cut as the hole deepens.
-	c.MoveTo(x-w-7, 477)
-	c.QuadraticTo(x, 481+2*h, x+w+7, 477)
-	c.LineTo(x+w+7, 501)
-	c.QuadraticTo(x, 517, x-w-7, 501)
-	c.ClosePath()
-	c.SetHexColor(sandLight)
-	c.Fill()
-	for j := -5; j <= 5; j++ {
-		a := float64(j) / 5
-		y := 481 + h*(1-a*a)
-		oval(c, sandMid, x+w*a, y, 11, 6)
-		oval(c, sandLight, x+w*a, y+4, 12, 7)
-		dot(c, "#E5A257", x+w*a, y+2*math.Sin(4*a), 1.8)
+	w, h := 24+13*depth, 5+7*depth
+	y := sandFloor - h - 2
+	scale := ease(depth * 12)
+	w *= scale
+	h *= scale
+	if !front {
+		oval(c, "#F4CE92", x, y, w+3*scale, h+3*scale)
+		oval(c, "#AE7144", x, y, w, h)
+		oval(c, "#CE9457", x, y+2*scale, w*.96, h*.85)
+		oval(c, "#EDB975", x, y+h*.46, w*.83, h*.57)
+		return
+	}
+	for j := 0; j < 2; j++ {
+		base := y + float64(j)*2*scale
+		c.MoveTo(x-w, base)
+		c.CubicTo(x-w*.92, base+h*1.22, x+w*.92, base+h*1.22, x+w, base)
+		c.CubicTo(x+w*1.13, base+h*1.36+10*scale, x-w*1.13, base+h*1.36+10*scale, x-w, base)
+		c.SetHexColor([]string{"#D39959", "#F5D8A5"}[j])
+		c.Fill()
+	}
+	for j := -8; j <= 8; j++ {
+		a := float64(j) * .12
+		edge := y + h*math.Sqrt(1-a*a) + scale*(4+2*math.Sin(14*a))
+		oval(c, []string{"#E0AC70", "#FFF0CC", "#F9DEAE"}[(j+8)%3], x+w*a, edge, 2.4*scale, 1.4*scale)
 	}
 }
 
@@ -107,7 +115,7 @@ func sandCrab(c *gg.Context, x, t, filled float64) {
 	if peek == 0 {
 		return
 	}
-	y := 512 - 13*filled - 37*peek
+	y := heapFloor - heapRise*filled + 22 - 33*peek
 	c.Push()
 	defer c.Pop()
 	c.Translate(x, y)
@@ -139,23 +147,44 @@ func sandCrab(c *gg.Context, x, t, filled float64) {
 // flanking towers, then the higher keep. Render the already built part
 // at constant size, uncovering the courses as the grains settle.
 func castleLanding(center float64, k int, f float64) point {
+	return castleSurface(center, k, float64(k)+f, false)
+}
+
+func towerFill(filled float64, together bool) (float64, float64) {
+	if together {
+		h := (filled - 2) / 2
+		return h, h
+	}
+	return filled - 2, filled - 3
+}
+
+func castleSurface(center float64, k int, filled float64, together bool) point {
 	switch k {
 	case 2, 3:
-		return point{center + float64(2*k-5)*61, 493 - 107*f}
+		left, right := towerFill(filled, together)
+		if k == 2 {
+			return point{center - 61, 493 - 107*left}
+		}
+		return point{center + 61, 493 - 107*right}
 	case 4, 5:
-		return point{center, 426 - 49*(float64(k-4)+f)}
+		return point{center, 432 - 52*(filled-4)}
 	}
-	return point{center, 502 - 38*(float64(k)+f)}
+	return point{center, 502 - 38*filled}
 }
 
 func sandCastle(c *gg.Context, x, t, filled float64) {
+	buildCastle(c, x, t, filled, false)
+}
+
+func buildCastle(c *gg.Context, x, t, filled float64, together bool) {
 	if filled <= 0 {
 		return
 	}
+	left, right := towerFill(filled, together)
 	oval(c, "#D28A48", x, 500, 24+75*clamp(filled/2), 11)
 	sandTower(c, x, 432, 36, 104, (filled-4)*.5, false)
-	sandTower(c, x-61, 493, 27, 107, filled-2, false)
-	sandTower(c, x+61, 493, 27, 107, filled-3, false)
+	sandTower(c, x-61, 493, 27, 107, left, false)
+	sandTower(c, x+61, 493, 27, 107, right, false)
 	sandTower(c, x, 502, 46, 76, filled*.5, true)
 	rise := ease((t-6.68)/.46) * ease((7.97-t)/.27)
 	if rise > 0 {
@@ -260,5 +289,5 @@ func buriedChest(c *gg.Context, x, t, removed float64) {
 		star(c, 72*d, -71+8*math.Sin(6*t+d), open*(13+6*math.Sin(9*t+d)), gold)
 	}
 	c.Pop()
-	sandHeap(c, x, 499, 150-9*removed, 113-17*removed)
+	sandHeap(c, x, 499, 108-5*removed, 113-17*removed)
 }

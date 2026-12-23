@@ -87,8 +87,11 @@ final class Playground: NSImageView {
     dock?.host = host
     if panel.frame != rect { panel.setFrame(rect, display: false) }
   }
-  func leave() {
-    guard !leaving, !actors.isEmpty,
+  private var exitSchedule = DuoExit.Schedule()
+  func leave(completed: Bool = false) {
+    guard !leaving, !actors.isEmpty, actors.count != 2 || duoExit.mode != .off,
+      exitSchedule.allow(
+        duoExit.frequency, completed: completed, now: ProcessInfo.processInfo.systemUptime),
       let (first, second) = duoExit.next(
         actors.map { packs[$0.index].id }, deck: &controller.director.exits)
     else {
@@ -214,7 +217,7 @@ final class Playground: NSImageView {
   }
   private func addSwap(_ menu: NSMenu) {
     guard actors.count == 2, !leaving, let code = currentKind else { return }
-    let verb = [0, 31, 32].contains(code) ? " 坐秋千" : " 先"
+    let verb = [0, 31, 32].contains(code) ? "坐秋千" : "先上场"
     let name = packs[actors[1].index].name
     menu.addItem(
       Item("交换分工 · " + name + verb) {
@@ -228,7 +231,7 @@ final class Playground: NSImageView {
     menu.addItem(controller.reviewItem())
     addSwap(menu)
     addExitMenu(menu, actors)
-    menu.addItem(Item("结束游乐场") { self.stop() })
+    menu.addItem(Item("结束互动") { self.stop() })
     NSMenu.popUpContextMenu(menu, with: event, for: self)
   }
   func stop() {
@@ -252,10 +255,9 @@ final class Playground: NSImageView {
   }
   func contains(_ pet: Pet) -> Bool { actors.contains { $0 === pet } }
   private func addExitMenu(_ menu: NSMenu, _ team: [Pet]) {
-    guard team.count == 2 else { return }
     let pair = team.map { (id: packs[$0.index].id, name: packs[$0.index].name) }
     let preview: (() -> Void)? =
-      playing
+      playing || team.count != 2
       ? nil
       : {
         guard !self.playing else { return }
@@ -264,6 +266,16 @@ final class Playground: NSImageView {
           secondExit: self.duoExit.action(pair[1].id).rawValue)
       }
     duoExit.addMenu(menu, team: pair, preview: preview)
+    if !playing {
+      let samples = menu.group("预览退场")
+      for action in DuoExit.Action.allCases {
+        samples.addItem(
+          Item(action.title) {
+            guard !self.playing else { return }
+            self.play(action.rawValue, team)
+          })
+      }
+    }
   }
   func addMenu(_ menu: NSMenu, active: Int?, exports: NSMenu) {
     var selected = controller.pets.filter { $0.visible }
@@ -272,50 +284,53 @@ final class Playground: NSImageView {
     }
     let team = Array(selected.prefix(2))
     addSwap(menu)
-    if renderer != nil { menu.addItem(Item("结束游乐场") { self.stop() }) }
+    if renderer != nil { menu.addItem(Item("结束互动") { self.stop() }) }
     guard !team.isEmpty else { return }
-    let soloLabels = ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "抛接沙包", "花园躲猫猫", "太极拳", "八极拳"]
-    let labels =
-      team.count == 2
-      ? [
-        "一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "互丢沙包", "花园躲猫猫", "双人太极",
-        "双人八极拳",
-      ]
-      : soloLabels
-    controller.director.add(menu, team)
-    addExitMenu(menu, actors.count == 2 ? actors : team)
-    let games = NSMenu()
-    let entry = NSMenuItem(
-      title: team.count == 2 ? "游乐场 · 双人" : "游乐场 · 单人", action: nil, keyEquivalent: "")
-    entry.submenu = games
-    menu.addItem(entry)
-    for (n, label) in labels.enumerated() where n != 6 {
-      games.addItem(Item(label) { self.play(n, team) })
-    }
-    if selected.count == 2 {
-      let solo = menu.group("自己先玩 · 拖搭档加入")
-      for (kind, title) in soloLabels.enumerated() where kind != 6 {
-        solo.addItem(Item(title) { self.play(kind, [team[0]], loop: true) })
+    let soloLabels = ["荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "丢沙包", "花园躲猫猫", "太极拳", "八极拳"]
+    let duo = team.count == 2
+    let games = menu.group(duo ? "游乐场 · 双人" : "游乐场 · 单人")
+    let sports = menu.group(duo ? "运动场 · 双人" : "运动场 · 单人")
+    // Put alternate cuts next to the original activity. Both use the
+    // same court lookup so a sports variant stays attached to its window.
+    func addGame(_ parent: NSMenu, _ kind: Int, _ label: String) {
+      if duo, let cuts = Duet.choices[kind] {
+        let choices = parent.group(label)
+        for cut in cuts.reversed() {
+          choices.addItem(Item(cut.title) { controller.director.game(cut.code, team) })
+        }
+      } else {
+        parent.addItem(Item(label) { controller.director.game(kind, team) })
       }
-      for (kind, title) in zip(Rim.sports, Rim.sportNames) {
+    }
+    if duo {
+      for cut in Duet.extras where [25, 26].contains(cut.code) {
+        games.addItem(Item("相遇 · " + cut.title) { self.play(cut.code, team) })
+      }
+      games.addItem(.separator())
+    }
+    for k in [0, 1, 2, 3, 4, 5, 7] {
+      if k == 3 { games.addItem(.separator()) }
+      addGame(games, k, soloLabels[k])
+    }
+    for (kind, name) in zip(Rim.sports, Rim.sportNames) { addGame(sports, kind, name) }
+    sports.addItem(.separator())
+    for k in [8, 9] { addGame(sports, k, soloLabels[k]) }
+    if selected.count == 2 {
+      let solo = games.group("单人开场 · 等搭档加入")
+      for k in [0, 1, 2, 3, 4, 5, 7, 6, 18, 19, 20, 8, 9] {
+        if k == 6 || k == 8 { solo.addItem(.separator()) }
+        let sport = Rim.sports.firstIndex(of: k)
+        let title = sport.map { Rim.sportNames[$0] } ?? soloLabels[k]
         solo.addItem(
           Item(title) {
-            let edge = DockTarget.find(team[0], rims: [.sport(kind)], pin: true)
-            self.play(kind, [team[0]], target: edge, loop: true)
+            let edge = sport == nil ? nil : DockTarget.find(team[0], rims: [.sport(k)], pin: true)
+            self.play(k, [team[0]], target: edge, loop: true)
           })
       }
     }
-    if team.count == 2 {
-      let extras = games.group("更多双人动作")
-      for option in Duet.extras where option.code < 110 || (118...120).contains(option.code) {
-        extras.addItem(
-          Item(option.title) {
-            let base = Duet.base(option.code)
-            let edge =
-              Rim.sports.contains(base) ? DockTarget.find(team[0], rims: [.sport(base)]) : nil
-            self.play(option.code, team, target: edge)
-          })
-      }
+    let settings = controller.director.add(menu, team)
+    addExitMenu(settings, actors.count == 2 ? actors : team)
+    if duo {
       let pair = team.sorted { $0.index < $1.index }
       for orca in [false, true] {
         exports.addItem(
@@ -429,6 +444,7 @@ final class Playground: NSImageView {
       if !automated { alert("无法启动游乐场", error.localizedDescription) }
       return
     }
+    for pet in team { pet.gesture.cancel(pet) }
     let bounds = first.boundsOnScreen
     let old = first.panel.frame
     let width = min(bounds.width - 12, (bounds.height - 12) * 1.5, max(420, old.height * 3), 1296)
@@ -461,7 +477,6 @@ final class Playground: NSImageView {
     panel.alphaValue = first.panel.alphaValue
     panel.ignoresMouseEvents =
       automated || first.panel.ignoresMouseEvents
-    for pet in team { pet.gesture.cancel(pet) }
     actors = team
     renderer = p
     currentKind = kind
@@ -532,7 +547,7 @@ final class Playground: NSImageView {
       DispatchQueue.main.async {
         if self.renderer === p {
           if p.terminationStatus == 0 && !self.leaving {
-            self.leave()
+            self.leave(completed: true)
           } else {
             self.stop()
             if p.terminationStatus != 0 && !automated { alert("游乐场播放失败", "请检查本地形象文件是否完整。") }

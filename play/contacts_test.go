@@ -102,13 +102,14 @@ func TestJumpStrip(t *testing.T) {
 	if LoadDailyJump(dir) != nil {
 		t.Fatal("unexpected frames for a basic pack")
 	}
+	height := 312
 	write := func(page int, missing bool) {
-		im := image.NewRGBA(image.Rect(0, 0, 1152, 624))
+		im := image.NewRGBA(image.Rect(0, 0, 1152, height*2))
 		for n := range 8 {
 			if missing && n == 6 {
 				continue
 			}
-			r := image.Rect(50, 78, 201, 296).Add(image.Pt(n%4*288, n/4*312))
+			r := image.Rect(50, 78, 201, 296).Add(image.Pt(n%4*288, n/4*height))
 			draw.Draw(im, r, image.NewUniform(color.RGBA{uint8(page*8 + n), 4, 8, 255}), image.Point{}, draw.Src)
 		}
 		f, err := os.Create(filepath.Join(dir, fmt.Sprintf("hop-%d.png", page)))
@@ -141,5 +142,17 @@ func TestJumpStrip(t *testing.T) {
 		if im.Rect != image.Rect(0, 0, 288, 312) || im.RGBAAt(50, 295).R != uint8(n) || im.RGBAAt(50, 295).A != 255 || im.RGBAAt(50, 296).A != 0 {
 			t.Fatal("changed registration or order", n)
 		}
+	}
+	height = 468
+	write(0, false)
+	if LoadDailyJump(dir) != nil {
+		t.Fatal("accepted mismatched sheets")
+	}
+	for page := 1; page < 8; page++ {
+		write(page, false)
+	}
+	tall := LoadDailyJump(dir)
+	if len(tall) != 64 || tall[63].Rect.Dy() != 468 || tall[63].RGBAAt(50, 295).R != 63 {
+		t.Fatal("tall strips")
 	}
 }

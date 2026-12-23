@@ -1,5 +1,46 @@
 package play
 
+import (
+	"slices"
+	"time"
+)
+
+var ExitActions = [...]int{Fly, Scoot, Garden, PaperPlane, SoapBubble, StarTrain, MagicHat}
+
+func IsExit(kind int) bool { return slices.Contains(ExitActions[:], kind) }
+
+const (
+	ExitOccasional = iota
+	ExitAlways
+	ExitNever
+)
+
+// Only completed performances count toward occasional departures. Previews
+// bypass this gate and never draw from the rotation.
+type ExitSchedule struct {
+	count int
+	last  time.Time
+}
+
+func (s *ExitSchedule) Allow(frequency int, completed bool, now time.Time) bool {
+	switch frequency {
+	case ExitNever:
+		return false
+	case ExitAlways:
+	default:
+		if !completed {
+			return false
+		}
+		s.count++
+		if s.count < 4 || (!s.last.IsZero() && now.Sub(s.last) < 90*time.Second) {
+			return false
+		}
+	}
+	s.last = now
+	s.count = 0
+	return true
+}
+
 const (
 	ExitRandom = iota
 	ExitOff
@@ -8,8 +49,9 @@ const (
 
 // Exit actions belong to pack IDs, independent of the current casting order.
 type DuoExit struct {
-	Mode    int
-	Actions map[string]int
+	Mode      int
+	Frequency int
+	Actions   map[string]int
 }
 
 func (d DuoExit) Action(id string) int {
@@ -36,5 +78,5 @@ func (d DuoExit) Next(cast Cast, first, second string, deck *Deck) *Stage {
 			return NewDuoExit(d.Action(first), d.Action(second), cast)
 		}
 	}
-	return New(deck.Draw(Fly, Garden+1), cast)
+	return New(ExitActions[deck.Draw(0, len(ExitActions))], cast)
 }

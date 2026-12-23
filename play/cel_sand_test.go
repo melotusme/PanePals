@@ -96,8 +96,22 @@ func TestCelBeachWithNoLegacySprites(t *testing.T) {
 				c := gg.NewContext(W, H)
 				im := c.Image().(*image.RGBA)
 				s.celSand(im, c, at)
-				if im.RGBAAt(220, 333).A < 180 {
-					t.Fatal("missing player", kind, n, at)
+				// Probe the actual actor ink at each stance. A foreground
+				// object or an opaque beach cannot satisfy this check.
+				xs := []int{171, 693}
+				if n == 1 {
+					xs = []int{302}
+				}
+				if kind == Kite {
+					xs = []int{277}
+					if n == 2 {
+						xs = []int{205, 536}
+					}
+				}
+				for _, x := range xs {
+					if pix := im.RGBAAt(x, 333); pix.G < 180 || pix.B < 150 || pix.R > 50 {
+						t.Fatal("missing player", kind, n, at, x, pix)
+					}
 				}
 			}
 		}
@@ -151,6 +165,66 @@ func TestCelBucketAndTreasureContacts(t *testing.T) {
 			}
 			if k == Castle && pats != 2 {
 				t.Fatal("expected two pats before taking off the bucket")
+			}
+		}
+	}
+}
+
+func TestSandFootingAndPit(t *testing.T) {
+	// Trimmed widths, heights and rear sole marks for both layouts.
+	for layout, widths := range [2][8]int{{221, 204, 229, 271, 236, 238, 236, 242}, {223, 213, 230, 282, 243, 261, 261, 260}} {
+		heel := [2][8]int{{28, 36, 44, 39, 30, 27, 26, 29}, {32, 33, 42, 45, 32, 46, 52, 43}}[layout]
+		bottom := [2][8]int{{2, 6, 8, 7, 2, 1, 1, 2}, {1, 5, 9, 7, 2, 1, 2, 2}}[layout]
+		s := Stage{Cast: make(Cast, 2)}
+		for n, w := range widths {
+			for i := range s.Cast {
+				s.Cast[i][celBase("sand")+n] = image.NewRGBA(image.Rect(0, 0, w, 289+9*layout))
+				actor, blade := s.scoopDrawing(i, n, 432)
+				p := actor.fromRight(float64(w-heel[n]), float64(bottom[n]))
+				if math.Abs(p.x-(432-305.5*actor.dir)) > 1 || math.Abs(p.y-475) > 1 {
+					t.Fatalf("heel moved in pose %d: %v", n, p)
+				}
+				if n == 3 && (math.Abs(blade.x-(432-135*actor.dir)) > 17 || math.Abs(blade.y-463) > 3) {
+					t.Fatalf("scoop missed cut: %v", blade)
+				}
+			}
+		}
+	}
+	c := gg.NewContext(W, H)
+	sandPit(c, 300, 1, true)
+	im := c.Image().(*image.RGBA)
+	if im.RGBAAt(300, 476).A < 200 || im.RGBAAt(300, 460).A != 0 || im.RGBAAt(300, 491).A != 0 {
+		t.Error("near edge must hide the submerged blade and leave the surrounding sand visible")
+	}
+}
+
+func TestSharedSandPour(t *testing.T) {
+	s := Stage{Cast: make(Cast, 2), alternate: true}
+	for j := 0; j <= 26; j++ {
+		f := float64(j) / 26
+		for _, kind := range []int{Dig, Castle, Treasure} {
+			s.Kind = kind
+			for k := 0; k < 6; k += 2 {
+				a, b := s.sandTarget(432, k, f), s.sandTarget(432, k+1, f)
+				if math.Abs(a.x+b.x-W) > .001 || math.Abs(a.y-b.y) > .001 {
+					t.Fatal("unequal pours", kind, k, a, b)
+				}
+				want := 495 - 14.5*(float64(k)+2*f)
+				switch kind {
+				case Castle:
+					want = []float64{502 - 76*f, 493 - 107*f, 432 - 104*f}[k/2]
+					if k == 2 && (a.x != 371 || b.x != 493) {
+						t.Fatal("missed side towers", a, b)
+					}
+				case Treasure:
+					want = 515 - 5*(float64(k)+2*f)
+					if a.x != 297 || b.x != 567 {
+						t.Fatal("missed spoil heaps", a, b)
+					}
+				}
+				if math.Abs(a.y-want) > .001 {
+					t.Fatal(kind, k, f, a, want)
+				}
 			}
 		}
 	}

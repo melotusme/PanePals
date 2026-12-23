@@ -24,13 +24,22 @@ func (b beachDrawing) fromRight(dx, dy float64) point {
 }
 
 func sandExposure(u float64) int {
-	for n, end := range [...]float64{.075, .18, .29, .43, .55, .67, .82, 1.01} {
+	for n, end := range [...]float64{.075, .18, .29, .43, .55, .67, .82, .94} {
 		if u < end {
 			return n
 		}
 	}
+	if u < 1.035 {
+		return 4
+	}
 	return 0
 }
+
+const (
+	sandFloor    = 475.
+	stanceOffset = 261.
+	reach        = 126.
+)
 
 func (s *Stage) scoopDrawing(i, n int, center float64) (beachDrawing, point) {
 	art := s.cel(i, "sand", n)
@@ -38,12 +47,20 @@ func (s *Stage) scoopDrawing(i, n int, center float64) (beachDrawing, point) {
 	// silhouette as the child leans down and straightens again.
 	z := .89
 	d := 1. - 2*float64(i)
-	foot := center - 261*d
-	ankle := [...]float64{82, 85, 86, 89, 80, 83, 81, 84}[n]
-	overhang := [...]float64{0, 4, 6, 5, 0, 0, 0, 0}[n]
-	b := beachDrawing{art, point{foot + d*z*(float64(art.Rect.Dx())*.5-ankle), 475 + z*overhang}, z, d}
-	rim := [...]float64{30, 20, 12, 12, 69, 124, 174, 103}[n]
-	return b, b.fromRight(28, rim+9)
+	foot := center - stanceOffset*d
+	// Register the back heel, not the centre of the bounding box. Loose
+	// hair moves the left crop edge by up to 26px in the second layout.
+	ankle := [...]float64{78, 86, 94, 89, 80, 77, 76, 79}[n]
+	overhang := [...]float64{2, 6, 8, 7, 2, 1, 1, 2}[n]
+	if s.cel(i, "sand", 0).Rect.Dy() > 294 {
+		ankle = [...]float64{82, 83, 92, 95, 82, 96, 102, 93}[n]
+		overhang = [...]float64{1, 5, 9, 7, 2, 1, 2, 2}[n]
+	}
+	b := beachDrawing{art, point{foot + d*z*(float64(art.Rect.Dx())*.5-ankle), sandFloor + z*overhang}, z, d}
+	// Mark the bowl at contact and lift. The last mark is just inside
+	// the upturned edge, at the actual point of release.
+	rim := [...]float64{30, 20, 16, 20, 78, 135, 182, 110}[n]
+	return b, b.fromRight(28, rim)
 }
 
 // After the sixth scoop the two games use different complete drawings.
@@ -101,15 +118,19 @@ func (s *Stage) finishDrawing(i, n int, foot, d float64) beachDrawing {
 		// until both hands have lifted it vertically away.
 		ankle = w - 39 - 82/z
 	}
-	return beachDrawing{art, point{foot + d*z*(w*.5-ankle), 475}, z, d}
+	return beachDrawing{art, point{foot + d*z*(w*.5-ankle), sandFloor + 2}, z, d}
 }
 
 func (s *Stage) beachResult(c *gg.Context, i, n int, u, t, foot, d float64) {
 	actor := s.finishDrawing(i, n, foot, d)
 	if s.Kind == Treasure {
-		gem := actor.fromRight(23, [...]float64{21, 18, 19, 68, 97, 130, 187, 229}[n])
+		height := [...]float64{21, 18, 19, 66, 96, 128, 186, 229}[n]
+		if s.cel(i, "treasure", 0).Rect.Dy() > 280 {
+			height = [...]float64{21, 18, 19, 86, 98, 129, 189, 249}[n]
+		}
+		gem := actor.fromRight(23, height)
 		if n < 3 {
-			oval(c, sandDark, gem.x, 475, 20, 4)
+			contact(c, point{gem.x, sandFloor}, 24, 6, 0, .45)
 		}
 		actor.paint(c)
 		if n < 3 {
@@ -178,7 +199,9 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 	}
 	center := 432.
 	if len(s.Cast) == 1 {
-		center = 513
+		// Balance the lone player against the mound, with the same
+		// reach and throw distance as either player in a duet.
+		center += stanceOffset / 2
 	}
 	// Advance the second shovel by one beat for a shared pour. The
 	// grains and excavation use the same clock as the matching drawing.
@@ -204,22 +227,24 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 		n := sandExposure(u)
 		actor, blade := s.scoopDrawing(i, n, center)
 		depth := cuts[i] * float64(len(s.Cast)) / 6
-		pit := center - 129*actor.dir
-		// Keep the near lip at the cutting height while the dark far
-		// wall of the pit grows. It must occlude the submerged blade.
-		rim := func(front bool) {
-			c.Push()
-			c.Translate(0, -10-10*depth)
-			sandPit(c, pit, depth, front)
-			c.Pop()
+		foot := center - stanceOffset*actor.dir
+		pit := foot + reach*actor.dir
+		end, at := beachFinish(s.Kind, i, t)
+		// Sand falls back into the near cut as the mould comes down.
+		// The bucket and the impression need a solid pad to stand on.
+		if s.Kind == Castle {
+			depth *= 1 - ease(at/.42)
 		}
-		rim(false)
-		contact(c, point{center - 261*actor.dir, 475}, 84, 11, 0, .23)
-		if end, at := beachFinish(s.Kind, i, t); end >= 0 {
-			rim(true)
-			s.beachResult(c, i, end, at, t, center-261*actor.dir, actor.dir)
+		sandPit(c, pit, depth, false)
+		contact(c, point{foot, sandFloor - 3}, 83, 11, 0, .17)
+		if end >= 0 {
+			contact(c, point{foot, sandFloor}, 55, 7, 0, .5)
+			sandPit(c, pit, depth, true)
+			s.beachResult(c, i, end, at, t, foot, actor.dir)
 			continue
 		}
+		contact(c, point{foot - 45*actor.dir, sandFloor}, 29, 6, 0, .6)
+		contact(c, point{foot + 46*actor.dir, sandFloor - 5}, 33, 6, 0, .57)
 		actor.paint(c)
 		if s.Kind == Treasure {
 			// A glint at the edge of the excavation cues the pickup.
@@ -233,7 +258,7 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 				dot(c, sandDark, blade.x+load*13*math.Sin(2.4*j), blade.y+load*(4*math.Cos(j)-2), load*1.4)
 			}
 		}
-		rim(true)
+		sandPit(c, pit, depth, true)
 	}
 	filled := deposits[0] + deposits[1]
 	switch s.Kind {
@@ -242,14 +267,16 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 		for i := range s.Cast {
 			h := deposits[i] * float64(len(s.Cast))
 			if h > 0 {
-				sandHeap(c, center-(1-2*float64(i))*168, 516, 14+8*h, 5*h)
+				sandHeap(c, center-(1-2*float64(i))*spoilOffset, spoilFloor, 10+6*h, 5*h)
 			}
 		}
 	case Castle:
-		sandCastle(c, center, t, filled)
+		buildCastle(c, center, t, filled, s.alternate)
 	default:
 		sandCrab(c, center, t, filled)
-		sandHeap(c, center, 495, 48+8*filled, 9+13*filled)
+		if filled > 0 {
+			sandHeap(c, center, heapFloor, 22*clamp(filled)+11*filled, heapRise*filled)
+		}
 	}
 	for k := 0; k < 6; k++ {
 		t := local(k % len(s.Cast))
@@ -259,11 +286,36 @@ func (s *Stage) celSand(_ *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 
+const (
+	heapFloor   = 495.
+	heapRise    = 14.5
+	spoilFloor  = 515.
+	spoilOffset = stanceOffset - reach
+)
+
+// Both scoops arrive together in the simultaneous cut. The outer towers
+// take one scoop apiece, while the gate, keep and mound take both.
+func (s *Stage) sandTarget(center float64, k int, f float64) point {
+	filled := float64(k) + f
+	if s.alternate {
+		filled = float64(k-k%2) + 2*f
+	}
+	switch s.Kind {
+	case Castle:
+		return castleSurface(center, k, filled, s.alternate)
+	case Treasure:
+		n := len(s.Cast)
+		side := 1 - 2*float64(k%n)
+		return point{center - side*spoilOffset, spoilFloor - 5*float64(n)*(float64(k/n)+f)}
+	}
+	return point{center, heapFloor - heapRise*filled}
+}
+
 // The entire pour takes place in the high hold. Every pellet starts on
 // the painted blade and ends on the course exposed by that same pellet.
 func (s *Stage) celPour(c *gg.Context, center float64, k int, t float64) {
 	i := k % len(s.Cast)
-	actor, origin := s.scoopDrawing(i, sandExposure(scoopRelease), center)
+	_, origin := s.scoopDrawing(i, sandExposure(scoopRelease), center)
 	for j := 0; j < 27; j++ {
 		f := float64(j) / 26
 		launch := float64(k)*scoopPeriod + scoopRelease + f*grainSpread
@@ -273,16 +325,15 @@ func (s *Stage) celPour(c *gg.Context, center float64, k int, t float64) {
 		}
 		u := (t - launch) / (arrival - launch)
 		spread := math.Sin(float64(j) * 2.41)
-		arc := 55 + 13*math.Cos(float64(j)*1.71)
-		target := point{center + 21*spread, 486 - 13*(float64(k)+f)}
-		switch s.Kind {
-		case Castle:
-			target = castleLanding(center, k, f)
-			target.x += 16 * spread
-		case Treasure:
-			arc += 24
-			target = point{center - 168*actor.dir + 17*spread, 516 - 5*float64(len(s.Cast))*(float64(k/len(s.Cast))+f)}
+		target := s.sandTarget(center, k, f)
+		target.x += 12 * spread
+		if s.Kind == Treasure {
+			// The spill falls in front of the pit. Carry it past the
+			// lowering shovel before it drops to the near bank.
+			target.x += (1 - 2*float64(i)) * 32 * (1 - u)
 		}
+		// Throw up from the lip, then accelerate down to the new surface.
+		arc := 42 + .22*(target.y-origin.y) + 8*math.Cos(float64(j)*1.71)
 		p := origin.to(target, u)
 		p.y -= 4 * u * (1 - u) * arc
 		dot(c, [...]string{sandDark, sandLight, sandMid, "#E5A053"}[j%4], p.x, p.y, 2.5+float64(j%4))

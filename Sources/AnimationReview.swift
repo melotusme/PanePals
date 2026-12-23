@@ -8,12 +8,13 @@ final class AnimationReview: NSWindow {
       (19, "踢毽子"), (6, "丢沙包"), (18, "打羽毛球"), (20, "踢足球"),
       (0, "荡秋千"), (1, "滑滑梯"), (2, "跳蹦床"), (3, "挖沙"), (4, "堆沙堡"),
       (5, "放风筝"), (7, "花园躲猫猫"), (8, "太极拳"), (9, "八极拳"),
-      (10, "窗口外侧 · 左侧探头"), (11, "窗口外侧 · 右侧探头"),
-      (21, "窗口内侧 · 左侧探头"), (22, "窗口内侧 · 右侧探头"),
-      (12, "下沿挖宝"), (13, "靠窗睡觉"), (23, "吊床睡觉"),
+      (10, "窗口外侧 · 左侧 · 探头"), (11, "窗口外侧 · 右侧 · 探头"),
+      (21, "窗口内侧 · 左侧 · 探头"), (22, "窗口内侧 · 右侧 · 探头"),
+      (12, "下沿 · 挖宝"), (13, "靠窗睡觉"), (23, "吊床睡觉"),
       (14, "悬挂秋千"), (24, "支架秋千"), (31, "推悬挂秋千"), (32, "推支架秋千"),
-      (15, "踩云退场"), (16, "滑板车退场"), (17, "花丛退场"),
-    ] + Rim.stars.map { ($0.kind, "屏幕 · " + $0.label) } + Duet.extras.map { ($0.code, $0.title) }
+    ] + Rim.stars.map { ($0.kind, "屏幕 · " + $0.label) }
+    + Duet.extras.map { ($0.code, $0.title) }
+    + DuoExit.Action.allCases.map { ($0.rawValue, "退场 · " + $0.title) }
   static var touchStart: Int { Pet.actions.count + TapReaction.names.count * 2 }
   static var count: Int { scenes.count + touchStart + TouchAction.allCases.count }
   static func wrapped(_ i: Int) -> Int { (i % count + count) % count }
@@ -343,13 +344,17 @@ final class AnimationReview: NSWindow {
       }
       return pose.image(pack.frames, facing: facing, jump: pack.jump)
     }
-    let size: CGFloat = action == 4 ? 200 : 372
+    let size: CGFloat = action == 4 ? 200 : (action == DailyMotion.jump.rawValue ? 340 : 372)
     return NSImage(size: NSSize(width: 864, height: 576), flipped: false) { _ in
       for (i, image) in pictures.enumerated() {
         let x: CGFloat = pictures.count == 1 ? 432 : (i == 0 ? 260 : 604)
         let width = size * 192 / 208
+        let jumping = action == DailyMotion.jump.rawValue
+        let height = jumping && image.size.height == 624 ? size * 1.5 : size
         image.draw(
-          in: CGRect(x: x + offset - width / 2, y: 288 - size / 2, width: width, height: size))
+          in: CGRect(
+            x: x + offset - width / 2, y: jumping ? 32 : 288 - size / 2,
+            width: width, height: height))
       }
       return true
     }
@@ -456,7 +461,7 @@ final class AnimationReview: NSWindow {
 func verifyAnimationReview() {
   let kinds = AnimationReview.scenes.map(\.kind)
   precondition(
-    kinds.sorted() == Array(0..<33) + Array(100...114) + Array(118...124) + Array(127...130))
+    kinds.sorted() == Array(0..<37) + Array(100...114) + Array(118...124) + Array(127...130))
   precondition(AnimationReview.wrapped(-1) == AnimationReview.count - 1)
   precondition(AnimationReview.wrapped(AnimationReview.count) == 0)
   for n in Pet.actions.indices where DailyMotion(rawValue: n) == nil {

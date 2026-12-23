@@ -8,7 +8,7 @@ import (
 )
 
 func TestCelDepartureDrawings(t *testing.T) {
-	for _, kind := range []int{Fly, Garden, Scoot} {
+	for _, kind := range ExitActions {
 		var f Frames
 		var colors [8]color.RGBA
 		for i := range colors {

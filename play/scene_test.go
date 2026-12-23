@@ -171,7 +171,7 @@ func TestOcclusionAndDeparture(t *testing.T) {
 					if b < 1500 || a*2 > b {
 						t.Fatal("peek", k, n, i, a, b)
 					}
-				case Fly, Scoot, Garden:
+				case Fly, Scoot, Garden, PaperPlane, SoapBubble, StarTrain, MagicHat:
 					if count(s.Frame(.3), i) < 1500 || count(s.Frame(s.Duration()-.05), i) > 0 {
 						t.Fatal("departure", k, n, i)
 					}

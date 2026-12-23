@@ -66,7 +66,29 @@ final class Pet: NSImageView {
   var next: Double = 0, surprise: Double = 0
   let gesture = PetGesture()
   let touch = TouchInteraction()
-  var dailyMotion: DailyMotion?
+  var dailyMotion: DailyMotion? {
+    willSet { if dailyMotion == .jump { endJump() } }
+  }
+  // A tall sheet reserves space above the seated pose. Keep the original
+  // foot line, width and saved desktop position, even on interruption.
+  private var restingHeight: CGFloat?
+  func beginJump() {
+    guard restingHeight == nil, packs[index].jump.tall else { return }
+    var box = panel.frame
+    restingHeight = box.height
+    box.size.height = min(box.height * 1.5, max(box.height, boundsOnScreen.maxY - box.minY))
+    imageAlignment = .alignBottom
+    panel.setFrame(box, display: false)
+  }
+  func endJump() {
+    guard let height = restingHeight else { return }
+    restingHeight = nil
+    var box = panel.frame
+    box.size.height = height
+    panel.setFrame(box, display: false)
+    imageAlignment = .alignCenter
+    image = frames[0]
+  }
   private var dailyTick = 0
   private var stroll = Stroll(facing: 1)
   var seatedWave: SeatedWave?
@@ -129,6 +151,7 @@ final class Pet: NSImageView {
     }
   }
   func performAction(_ n: Int) {
+    if gesture.jumping { gesture.cancel(self) }
     touch.reset()
     seatedWave = nil
     dailyMotion = DailyMotion(rawValue: n)
@@ -194,10 +217,11 @@ final class Pet: NSImageView {
         }
         return
       }
-      let elapsed = Double(dailyTick) * 0.04
+      if dailyTick == 0 { beginJump() }
+      let elapsed = Double(dailyTick) / JumpPoses.fps
       image = motion.pose(at: elapsed, reduced: reduced).image(frames, jump: packs[index].jump)
       dailyTick += 1
-      if elapsed >= motion.duration { dailyMotion = nil }
+      if dailyTick >= JumpPoses.count { dailyMotion = nil }
       return
     }
     if queue.isEmpty {
@@ -342,14 +366,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
-    menu.addItem(Item("展开会话", sessions.expanded) { self.sessions.show(active) })
-    menu.addItem(Item("显示会话气泡", !sessions.hidden) { self.sessions.toggleBubble(active) })
-    PetGesture.addGuide(menu)
-    menu.addItem(.separator())
-    menu.addItem(reviewItem(active))
-    menu.addItem(reviewItem(active, touches: true))
     let actions = menu.group("日常动作")
-    for (i, name) in Pet.actions.enumerated() {
+    // Display order is independent of persisted action and note IDs.
+    for i in [4, 7, 8, 0, 1, 2, 6, 3, 5] {
+      if [0, 3].contains(i) { actions.addItem(.separator()) }
+      let name = Pet.actions[i]
       actions.addItem(
         Item(name) {
           self.playground.stop()
@@ -359,12 +380,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let people = NSMenu()
     let exports = NSMenu()
     playground.addMenu(menu, active: active, exports: exports)
+    let preview = menu.group("动画预览")
+    preview.addItem(reviewItem(active))
+    preview.addItem(reviewItem(active, touches: true))
     menu.addItem(.separator())
     menu.addItem(withTitle: "角色与形象", action: nil, keyEquivalent: "").submenu = people
     for i in pets.indices {
       let pet = pets[i]
       people.addItem(
-        Item("显示" + packs[i].name, pet.visible) {
+        Item("显示 · " + packs[i].name, pet.visible) {
           prefs.set(pet.visible, forKey: pet.key + "Hidden")
           self.refresh(showing: pet)
         })
@@ -433,7 +457,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       display.addItem(root)
     }
     display.addItem(Item("回到屏幕右下角") { self.refresh(true) })
-    alerts.addMenu(menu.group("终端提醒"))
+    PetGesture.addGuide(menu)
+    let conversation = menu.group("会话与提醒")
+    conversation.addItem(Item("展开会话", sessions.expanded) { self.sessions.show(active) })
+    conversation.addItem(Item("显示会话气泡", !sessions.hidden) { self.sessions.toggleBubble(active) })
+    conversation.addItem(.separator())
+    alerts.addMenu(conversation.group("终端提醒"))
     let system = menu.group("启动与更新")
     system.addItem(
       Item("登录时启动", SMAppService.mainApp.status == .enabled) {

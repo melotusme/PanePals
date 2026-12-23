@@ -24,8 +24,6 @@ func flightTime(t float64) float64 {
 	return min(t, .45) + .38*v + .2*v*v + .99*burst*burst
 }
 
-func IsExit(kind int) bool { return kind >= Fly && kind <= Garden }
-
 func NewDuoExit(first, second int, cast Cast) *Stage {
 	if len(cast) != 2 || !IsExit(first) || !IsExit(second) || first == second {
 		return New(first, cast)
@@ -50,6 +48,18 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 			x -= 170 * d
 		}
 		switch s.actorKind(i) {
+		case PaperPlane, SoapBubble, StarTrain, MagicHat:
+			// Keep each prop on its own side, even in a mixed departure.
+			out := 1.
+			if len(s.Cast) == 2 {
+				out = -d
+				x = W/2 + 196*out
+			}
+			c.Push()
+			c.Translate(x, 0)
+			c.Scale(out, 1)
+			s.farewell(c, i, max(0., u))
+			c.Pop()
 		case Fly:
 			flight := flightTime(u)
 			top := cloudCrest(flight, d, len(s.Cast) > 1)
@@ -79,6 +89,7 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 				c.DrawRectangle(0, 0, W, 497)
 				c.Clip()
 				drawStandingCel(c, frame, point{x, y}, z, d)
+				c.ResetClip()
 				c.Pop()
 			}
 			growth := .76*ease((t+.14)/.84) + .52*ease((u-1.38)/.48)

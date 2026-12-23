@@ -44,6 +44,10 @@ const (
 	StarBottom
 	PushHang
 	PushStand
+	PaperPlane
+	SoapBubble
+	StarTrain
+	MagicHat
 	SceneCount
 )
 
@@ -217,7 +221,7 @@ func (s *Stage) Duration() float64 {
 			return DepartDuration
 		}
 		return 3.52
-	case Fly, Garden:
+	case Fly, Garden, PaperPlane, SoapBubble, StarTrain, MagicHat:
 		return DepartDuration
 	case Hang, SwingStand, PushHang, PushStand:
 		return 8.1
@@ -263,7 +267,7 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 		s.celSand(im, c, t)
 	case Taiji, Baji:
 		s.celForms(im, c, t)
-	case Fly, Scoot, Garden:
+	case Fly, Scoot, Garden, PaperPlane, SoapBubble, StarTrain, MagicHat:
 		s.celDepart(im, c, t)
 	case Hide:
 		s.celHide(im, c, t)
@@ -274,8 +278,8 @@ func (s *Stage) Frame(t float64) *image.RGBA {
 	}
 	draw.Draw(im, im.Bounds(), s.front, image.Point{}, draw.Over)
 	if s.Kind == Treasure {
-		draw.Draw(im, im.Bounds(), im, image.Pt(0, -25), draw.Src)
-		clear(im.Pix[:25*im.Stride])
+		draw.Draw(im, im.Bounds(), im, image.Pt(0, -20), draw.Src)
+		clear(im.Pix[:20*im.Stride])
 	}
 	return im
 }

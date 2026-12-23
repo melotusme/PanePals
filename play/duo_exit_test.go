@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"testing"
+	"time"
 )
 
 func TestDuoExitPreferences(t *testing.T) {
@@ -14,10 +15,10 @@ func TestDuoExitPreferences(t *testing.T) {
 	var deck Deck
 	cast := testCast()
 	seen := map[int]bool{}
-	for range 3 {
+	for range ExitActions {
 		stage := d.Next(cast, "a", "b", &deck)
 		if !IsExit(stage.Kind) || seen[stage.Kind] || stage.actorKind(1) != stage.Kind {
-			t.Fatal("default must rotate through all three shared exits")
+			t.Fatal("default must rotate through all shared exits")
 		}
 		seen[stage.Kind] = true
 	}
@@ -45,8 +46,8 @@ func TestDuoExitPreferences(t *testing.T) {
 }
 
 func TestDuoExitPairs(t *testing.T) {
-	for a := Fly; a <= Garden; a++ {
-		for b := Fly; b <= Garden; b++ {
+	for _, a := range ExitActions {
+		for _, b := range ExitActions {
 			// Supply only each pet's own dedicated sheet, as the Mac helper does.
 			cast := make(Cast, 2)
 			colors := [2]color.RGBA{{R: 211, B: 233, A: 255}, {G: 217, B: 231, A: 255}}
@@ -95,6 +96,37 @@ func TestDuoExitPairs(t *testing.T) {
 			if legacy := NewDuoExit(a, b, testCast()); !legacy.hasCels() {
 				t.Fatalf("%d,%d: incomplete basic pack fallback", a, b)
 			}
+		}
+	}
+}
+
+func TestExitFrequencyAndRotation(t *testing.T) {
+	var schedule ExitSchedule
+	now := time.Unix(1000, 0)
+	for i := 0; i < 4; i++ {
+		if schedule.Allow(ExitOccasional, false, now) || schedule.Allow(ExitOccasional, true, now) != (i == 3) {
+			t.Fatal("frequency", i)
+		}
+	}
+	for range 8 {
+		if schedule.Allow(ExitOccasional, true, now.Add(89*time.Second)) {
+			t.Fatal("cooldown")
+		}
+	}
+	if !schedule.Allow(ExitOccasional, true, now.Add(90*time.Second)) || schedule.Allow(ExitNever, true, now) || !schedule.Allow(ExitAlways, false, now) {
+		t.Fatal("frequency modes")
+	}
+	var d Deck
+	last := -1
+	for range 20 {
+		seen := map[int]bool{}
+		for range ExitActions {
+			k := ExitActions[d.Draw(0, len(ExitActions))]
+			if k == last || seen[k] {
+				t.Fatal("repeat", k)
+			}
+			seen[k] = true
+			last = k
 		}
 	}
 }

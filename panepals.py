@@ -10,6 +10,7 @@ import ctypes
 import json
 import os
 import random
+import queue
 import shutil
 import subprocess
 import threading
@@ -99,6 +100,119 @@ def tap_pair(x,y):
         return (0,1) if y>0 else (5,6)
     return (1,2) if y>0 else (4,5)
 
+STAGE=BASE/"Stage-linux-x64"
+EXITS={15:"踩云",16:"骑滑板车",17:"钻花丛",33:"乘纸飞机",34:"坐泡泡",35:"乘星星列车",36:"钻魔术帽"}
+
+def stage_available():
+    # Older script-only installations keep the original meeting behaviour.
+    return os.uname().machine=="x86_64" and STAGE.is_file() and not STAGE.is_symlink() and os.access(STAGE,os.X_OK)
+
+class ExitRotation:
+    def __init__(self):
+        self.count=0
+        self.last_time=None
+        self.last=None
+        self.deck=[]
+
+    def next(self,frequency,now):
+        if frequency=="never":return None
+        self.count+=1
+        if frequency!="always" and (self.count<4 or
+                (self.last_time is not None and now-self.last_time<90)):
+            return None
+        self.count=0
+        self.last_time=now
+        if not self.deck:
+            self.deck=list(EXITS)
+            random.shuffle(self.deck)
+            if self.deck[-1]==self.last:
+                self.deck[0],self.deck[-1]=self.deck[-1],self.deck[0]
+        self.last=self.deck.pop()
+        return self.last
+
+class Departure:
+    """A bounded pipe to the same premultiplied RGBA renderer used on Mac."""
+    def __init__(self,pair,kind):
+        self.pair=pair
+        first=pair[0]
+        self.app=first.app
+        self.frames=queue.Queue(maxsize=2)
+        self.done=threading.Event()
+        paths=[BASE/"Packs"/p.key if (BASE/"Packs"/p.key).is_dir() else BASE/"sprout" for p in pair]
+        try:
+            self.process=subprocess.Popen([STAGE,"play",str(kind),*paths],stdout=subprocess.PIPE)
+        except OSError:
+            return
+        self.app.meeting=self
+        for pet in pair:
+            if pet.hop_timer:
+                pet.action(0)
+                pet.seq=[]
+        w=self.window=Gtk.ApplicationWindow(application=self.app)
+        w.set_decorated(False)
+        w.add_css_class("pet")
+        Layer.init_for_window(w)
+        Layer.set_namespace(w,"panepals-departure")
+        Layer.set_layer(w,Layer.Layer.TOP)
+        Layer.set_exclusive_zone(w,0)
+        Layer.set_keyboard_mode(w,Layer.KeyboardMode.NONE)
+        for edge in (Layer.Edge.RIGHT,Layer.Edge.BOTTOM):Layer.set_anchor(w,edge,True)
+        screen=first.window.get_display().get_monitors().get_item(0).get_geometry()
+        right=sum(p.pos[0]+PET_W//2 for p in pair)//len(pair)
+        Layer.set_margin(w,Layer.Edge.RIGHT,max(0,min(right-216,screen.width-432)))
+        Layer.set_margin(w,Layer.Edge.BOTTOM,max(0,min(first.pos[1],screen.height-288)))
+        self.picture=Gtk.Picture()
+        self.picture.set_can_shrink(True)
+        w.set_child(self.picture)
+        w.set_default_size(432,288)
+        click=Gtk.GestureClick.new()
+        click.set_button(0)
+        click.connect("pressed",lambda *_:self.finish())
+        self.picture.add_controller(click)
+        threading.Thread(target=self.read,daemon=True).start()
+        GLib.timeout_add(33,self.show_frame)
+
+    def read(self):
+        try:
+            with self.process.stdout as stream:
+                while not self.done.is_set():
+                    data=stream.read(864*576*4)
+                    if len(data)!=864*576*4:break
+                    while not self.done.is_set():
+                        try:
+                            self.frames.put(data,timeout=.1)
+                            break
+                        except queue.Full:pass
+        finally:
+            self.process.wait()
+            self.done.set()
+
+    def show_frame(self):
+        if self.app.meeting is not self:return False
+        try:
+            data=self.frames.get_nowait()
+        except queue.Empty:
+            if not self.done.is_set():return True
+            self.finish()
+            return False
+        texture=Gdk.MemoryTexture.new(864,576,Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,GLib.Bytes.new(data),864*4)
+        self.picture.set_paintable(texture)
+        if not self.window.get_visible():
+            self.window.present()
+            for pet in self.pair:pet.window.set_visible(False)
+        return True
+
+    def finish(self):
+        if self.app.meeting is not self:return
+        self.app.meeting=None
+        self.done.set()
+        if self.process.poll() is None:self.process.terminate()
+        self.window.destroy()
+        for pet in self.pair:
+            pet.picture.set_from_paintable(pet.frames[0])
+            pet.last=0
+            pet.window.present()
+
 class Meeting:
     def __init__(self,host,guest):
         self.app=host.app
@@ -126,6 +240,9 @@ class Meeting:
         if n==8:
             self.timer=0
             self.finish()
+            if stage_available():
+                kind=self.app.exits.next(settings.get("exitFrequency"),time.monotonic())
+                if kind is not None:Departure(self.pair,kind)
             return False
         for i,p in enumerate(self.pair):
             texture,reach=self.sheets[i][n]
@@ -235,6 +352,11 @@ class Pet:
     def begin(self,g,x,y):
         if self.app.meeting:
             self.app.meeting.finish()
+        if self.hop_timer:
+            GLib.source_remove(self.hop_timer)
+            self.hop_timer=0
+            self.picture.set_size_request(PET_W,PET_H)
+            self.picture.set_from_paintable(self.frames[0])
         self.dragging=True
         self.touch=(x/max(1,self.picture.get_width())-.5,.5-y/max(1,self.picture.get_height()))
         self.origin=self.pos
@@ -326,6 +448,7 @@ class Pet:
         if self.hop_timer:
             GLib.source_remove(self.hop_timer)
             self.hop_timer=0
+            self.picture.set_size_request(PET_W,PET_H)
         self.sleeping=n==3
         self.mirror_wave=False
         self.seq=sequences[n]
@@ -335,6 +458,10 @@ class Pet:
         if n==4 and len(self.frames)==24+64:
             self.seq=[]
             self.strip=self.frames[24:]
+            if self.strip[0].get_height()==468:
+                screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
+                height=min(round(PET_H*1.5),max(PET_H,screen.height-self.pos[1]))
+                self.picture.set_size_request(PET_W,height)
             self.hop_index=0
             self.hop_tick()
             self.hop_timer=GLib.timeout_add(40,self.hop_tick)
@@ -342,6 +469,7 @@ class Pet:
     def hop_tick(self):
         if self.hop_index>=len(self.strip):
             self.hop_timer=0
+            self.picture.set_size_request(PET_W,PET_H)
             self.picture.set_from_paintable(self.frames[0])
             self.last=0
             return False
@@ -413,15 +541,27 @@ class Pet:
             b.add_css_class("flat")
             b.connect("clicked",lambda *_:(self.pop.popdown(),fn()))
             target.append(b)
-        for i,label in enumerate(["挥挥手","打招呼","送颗心","睡一会儿","跳一跳","画给你看","捉迷藏","向右走几步"]):
-            item(label,lambda i=i:self.action(i))
+        labels=["挥挥手","打招呼","送颗心","睡一会儿","跳一跳","画给你看","捉迷藏","走几步"]
+        for i in (7,4,6,0,1,2,5,3):
+            if i in (0,3):target.append(Gtk.Separator())
+            item(labels[i],lambda i=i:self.action(i))
         target=section("屏幕边缘")
-        for side,label in enumerate(("左沿向右挥手","右沿向左挥手","上沿接星","下沿踢星")):
+        for side,label in enumerate(("左侧 · 向右挥手","右侧 · 向左挥手","上沿 · 接星","下沿 · 踢星")):
             item(label,lambda side=side:self.edge(side))
+        if stage_available():
+            target=section("预览退场")
+            for kind,label in EXITS.items():
+                item(label,lambda k=kind:Departure([self]+self.neighbours()[:1],k))
+            target=section("退场频率")
+            def choose_rate(value):
+                settings["exitFrequency"]=value
+                save()
+            for value,label in (("occasional","偶尔 · 每 4 场，至少间隔 90 秒"),("always","每次"),("never","关闭")):
+                item(("✓ " if settings.get("exitFrequency","occasional")==value else "")+label,lambda v=value:choose_rate(v))
         target=section("角色与形象")
         for other in self.app.pets:
             if other is not self:
-                item(("隐藏" if other.window.get_visible() else "显示")+other.name,other.toggle_visible)
+                item(("隐藏 · " if other.window.get_visible() else "显示 · ")+other.name,other.toggle_visible)
         item("打开形象目录（重启载入）", lambda:subprocess.Popen(["xdg-open",str(BASE/"Packs")]))
         target=section("设置与提醒")
         item(("✓ " if settings.get("auto",True) else "")+"后台自动更新 · "+VERSION,self.app.toggle_updates)
@@ -430,7 +570,7 @@ class Pet:
         item(("✓ " if settings.get("herdr",False) else "")+terminal_name()+" 桌宠提醒",self.app.toggle)
         item(("✓ " if START.exists() else "")+"登录时启动",toggle_login)
         target=box
-        item("退出PanePals",self.app.quit)
+        item("退出 PanePals",self.app.quit)
         self.pop.set_child(box)
         self.pop.popup()
 
@@ -447,6 +587,7 @@ class Desktop(Gtk.Application):
         style.load_from_data(b"window.pet image.invited { filter:brightness(1.65); } window.pet { background: transparent; box-shadow:none; } .notice {background:#e2f6ed;color:#164936;border-radius:15px;padding:12px;font-weight:bold;}")
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.meeting=None
+        self.exits=ExitRotation()
         self.turn=0
         self.packs=load()
         self.pets=[Pet(self,i) for i in range(len(self.packs))]
@@ -544,6 +685,7 @@ ASSET="panepals.py"
 
 def jump_drawings(folder,tap=None,mirror=False):
     drawings=[]
+    height=None
     try:
         for page in range(8 if tap is None else 1):
             path=folder/(f"hop-{page}.png" if tap is None else f"cel-tap-{tap}.png")
@@ -551,15 +693,17 @@ def jump_drawings(folder,tap=None,mirror=False):
                 return []
             with path.open("rb") as stream:
                 header=stream.read(24)
+            if height is None:
+                height=468 if tap is None and int.from_bytes(header[20:24],"big")==936 else 312
             if (header[:8]!=bytes.fromhex("89504e470d0a1a0a")
                     or int.from_bytes(header[16:20],"big")!=1152
-                    or int.from_bytes(header[20:24],"big")!=624):
+                    or int.from_bytes(header[20:24],"big")!=2*height):
                 return []
             sheet=GdkPixbuf.Pixbuf.new_from_file(str(path))
-            if sheet.get_width()!=1152 or sheet.get_height()!=624:
+            if sheet.get_width()!=1152 or sheet.get_height()!=2*height:
                 return []
             for i in range(8):
-                cell=sheet.new_subpixbuf(i%4*288,i//4*312,288,312)
+                cell=sheet.new_subpixbuf(i%4*288,i//4*height,288,height)
                 if cell.get_has_alpha():
                     sample=cell.scale_simple(32,32,GdkPixbuf.InterpType.BILINEAR)
                     if max(sample.get_pixels()[3::4])<32:

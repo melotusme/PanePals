@@ -7,44 +7,50 @@ struct JumpPoses {
   static let count = 64
   static let fps = 25.0
   let frames: [NSImage]
+  var tall: Bool { frames.first?.size.height == 624 }
 
   init(dir: URL) {
-    frames = Self.load(dir, names: (0..<8).map { "hop-\($0).png" })
+    frames = Self.load(dir, names: (0..<8).map { "hop-\($0).png" }, jump: true)
   }
 
-  static func load(_ dir: URL, names: [String]) -> [NSImage] {
+  static func load(_ dir: URL, names: [String], jump: Bool = false) -> [NSImage] {
     var result = [NSImage]()
     let visible = CGContext(
       data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     guard let visible, let pixels = visible.data else { return [] }
     let sample = CGRect(x: 0, y: 0, width: 32, height: 32)
+    var cellHeight: Int?
     for name in names {
       guard let url = Pack.file(dir, name, limit: 4 << 20),
         let src = CGImageSourceCreateWithURL(url as CFURL, nil),
         CGImageSourceGetType(src) as String? == "public.png",
         let meta = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
         meta[kCGImagePropertyPixelWidth as String] as? Int == 1152,
-        meta[kCGImagePropertyPixelHeight as String] as? Int == 624,
+        let height = meta[kCGImagePropertyPixelHeight as String] as? Int,
+        height == 624 || (jump && height == 936),
+        cellHeight == nil || cellHeight == height / 2,
         let sheet = CGImageSourceCreateImageAtIndex(
           src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
       else { return [] }
+      let h = height / 2
+      cellHeight = h
       for i in 0..<8 {
-        let cell = CGRect(x: (i % 4) * 288, y: (i / 4) * 312, width: 288, height: 312)
+        let cell = CGRect(x: (i % 4) * 288, y: (i / 4) * h, width: 288, height: h)
         guard let frame = sheet.cropping(to: cell) else { return [] }
         visible.clear(sample)
         visible.draw(frame, in: sample)
         guard
           UnsafeRawBufferPointer(start: pixels, count: 32 * 32 * 4).contains(where: { $0 >= 32 })
         else { return [] }
-        result.append(NSImage(cgImage: frame, size: NSSize(width: 384, height: 416)))
+        result.append(NSImage(cgImage: frame, size: NSSize(width: 384, height: h * 4 / 3)))
       }
     }
     return result
   }
 
-  static func flight(_ progress: CGFloat) -> CGFloat {
-    let t = min(1, max(0, (progress * CGFloat(count) - 31) / 17))
+  static func flight(_ progress: CGFloat, tall: Bool = false) -> CGFloat {
+    let t = min(1, max(0, (progress * CGFloat(count) - (tall ? 32 : 31)) / 17))
     return 4 * t * (1 - t)
   }
 }
@@ -62,7 +68,7 @@ enum DailyMotion: Int {
     var scale: CGFloat = 1
 
     var jumpIndex: Int?
-    var landingAdjustment: CGFloat = 0
+    var reduced = false
 
     func image(_ frames: [NSImage], facing: Int = 1, jump: JumpPoses? = nil) -> NSImage {
       let frame: NSImage
@@ -70,7 +76,8 @@ enum DailyMotion: Int {
       let zoom: CGFloat
       if let i = jumpIndex, let jump, jump.frames.indices.contains(i) {
         frame = jump.frames[i]
-        offset = landingAdjustment
+        let arc = JumpPoses.flight(CGFloat(i) / CGFloat(JumpPoses.count), tall: jump.tall)
+        offset = reduced ? -(jump.tall ? 0.142 : 0.067) * arc : 0
         zoom = 1
       } else {
         frame = frames[slot]
@@ -130,8 +137,7 @@ enum DailyMotion: Int {
     let lift = reduced ? 0.025 : 0.10
     return Pose(
       slot: slot, lift: lift * flight, scale: slot == 0 ? 1 : 1 - lift, jumpIndex: i,
-      landingAdjustment: reduced
-        ? -0.067 * JumpPoses.flight(CGFloat(i) / CGFloat(JumpPoses.count)) : 0)
+      reduced: reduced)
   }
 }
 
@@ -163,6 +169,11 @@ func verifyDailyMotion() {
       }
       precondition(last == JumpPoses.count - 1)
     }
+  }
+  for i in 0..<64 {
+    let lift = JumpPoses.flight(CGFloat(i) / 64, tall: true)
+    precondition((lift > 0) == (33...48).contains(i))
+    precondition(lift <= 1)
   }
   TapReaction.verify()
   precondition(jump.pose(at: 1.58, reduced: false).slot == 17)

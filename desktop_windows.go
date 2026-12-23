@@ -130,7 +130,15 @@ func (p *pet) redraw() {
 		return
 	}
 	if p.jumpFrame > 0 {
-		p.paint(p.jump[p.jumpFrame-1], p.pos, pt{p.w, p.h}, false)
+		im := p.jump[p.jumpFrame-1]
+		at, size := p.pos, pt{p.w, p.h}
+		if im.Rect.Dy() == 468 {
+			size.y = min(p.h*3/2, max(p.h, p.pos.y+p.h-monitor(p.hwnd).Work.t))
+			size.x = min(p.w, size.y*288/468)
+			at.x += (p.w - size.x) / 2
+			at.y -= size.y - p.h
+		}
+		p.paint(im, at, size, false)
 		return
 	}
 	p.draw(p.last, false)
@@ -209,21 +217,21 @@ func rims(inside bool) []activity {
 		left, right, topBed, bottomBed, topSwing, bottomSwing = play.InsideLeft, play.InsideRight, bottomBed, topBed, bottomSwing, topSwing
 	}
 	return []activity{
-		{play.Placement{Kind: left, Side: play.Left, Inside: inside}, "左侧探头"},
-		{play.Placement{Kind: right, Side: play.Right, Inside: inside}, "右侧探头"},
-		{play.Placement{Kind: play.Treasure, Side: play.Bottom, Inside: inside}, "下沿挖宝"},
-		{play.Placement{Kind: topBed, Side: play.Top, Inside: inside}, "上沿睡觉"},
-		{play.Placement{Kind: bottomBed, Side: play.Bottom, Inside: inside}, "下沿睡觉"},
-		{play.Placement{Kind: topSwing, Side: play.Top, Inside: inside}, "上沿荡秋千"},
-		{play.Placement{Kind: bottomSwing, Side: play.Bottom, Inside: inside}, "下沿荡秋千"},
+		{play.Placement{Kind: left, Side: play.Left, Inside: inside}, "左侧 · 探头"},
+		{play.Placement{Kind: right, Side: play.Right, Inside: inside}, "右侧 · 探头"},
+		{play.Placement{Kind: play.Treasure, Side: play.Bottom, Inside: inside}, "下沿 · 挖宝"},
+		{play.Placement{Kind: topBed, Side: play.Top, Inside: inside}, "上沿 · 睡觉"},
+		{play.Placement{Kind: bottomBed, Side: play.Bottom, Inside: inside}, "下沿 · 睡觉"},
+		{play.Placement{Kind: topSwing, Side: play.Top, Inside: inside}, "上沿 · 荡秋千"},
+		{play.Placement{Kind: bottomSwing, Side: play.Bottom, Inside: inside}, "下沿 · 荡秋千"},
 	}
 }
 
 var starEdges = []activity{
-	{play.Placement{Kind: play.StarLeft, Side: play.Left, Inside: true}, "左侧点星"},
-	{play.Placement{Kind: play.StarRight, Side: play.Right, Inside: true}, "右侧点星"},
-	{play.Placement{Kind: play.StarTop, Side: play.Top, Inside: true}, "上沿吊云摘星"},
-	{play.Placement{Kind: play.StarBottom, Side: play.Bottom, Inside: true}, "下沿跃过滚星"},
+	{play.Placement{Kind: play.StarLeft, Side: play.Left, Inside: true}, "左侧 · 点星"},
+	{play.Placement{Kind: play.StarRight, Side: play.Right, Inside: true}, "右侧 · 点星"},
+	{play.Placement{Kind: play.StarTop, Side: play.Top, Inside: true}, "上沿 · 吊云摘星"},
+	{play.Placement{Kind: play.StarBottom, Side: play.Bottom, Inside: true}, "下沿 · 跃过滚星"},
 }
 
 func pushes(inside bool) []activity {
@@ -255,6 +263,7 @@ type preferences struct {
 
 var options = preferences{Mode: 2}
 var sceneDeck, exitDeck, edgeDeck play.Deck
+var exitSchedule play.ExitSchedule
 var nextScene time.Time
 var menuOpen bool
 
@@ -730,9 +739,10 @@ func (s *show) releaseDrag() {
 		savePlay()
 	}
 }
-func (s *show) leave() {
+func (s *show) leave(completed bool) {
 	s.releaseDrag()
-	if play.IsExit(s.scene.Kind) {
+	if play.IsExit(s.scene.Kind) || (len(s.actors) == 2 && options.DuoExit.Mode == play.ExitOff) ||
+		!exitSchedule.Allow(options.DuoExit.Frequency, completed, time.Now()) {
 		stopShow()
 		return
 	}
@@ -833,7 +843,7 @@ func (p *pet) participants() []*pet {
 func begin(actors []*pet, kind int, edge *target, automated bool) {
 	startShow(actors, kind, edge, automated, false)
 }
-func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
+func startShow(actors []*pet, kind int, edge *target, automated, joining bool, secondExit ...int) {
 	previous := current
 	stopShow()
 	for _, actor := range actors {
@@ -853,9 +863,8 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool) {
 		u("ShowWindow", other.hwnd, 0)
 	}
 	var scene *play.Stage
-	if play.IsExit(kind) && len(actors) == 2 {
-		// A direct preview always shows the saved pair, even in random or off mode.
-		scene = play.NewDuoExit(kind, options.DuoExit.Action(names[actors[1].idx]), cast)
+	if play.IsExit(kind) && len(actors) == 2 && len(secondExit) == 1 {
+		scene = play.NewDuoExit(kind, secondExit[0], cast)
 	} else {
 		scene = play.New(kind, cast)
 	}
@@ -891,7 +900,7 @@ func (s *show) render() {
 	}
 	pin := s.waitForPartner || s.edge != nil && s.edge.pinned
 	if !pin && t >= s.scene.Duration() {
-		s.leave()
+		s.leave(true)
 		return
 	}
 	var light uint8
@@ -1217,84 +1226,120 @@ func (p *pet) menu() {
 	if current != nil && len(current.actors) == 2 {
 		exitTeam = current.actors
 	}
+	separator := func(parent uintptr) { u("AppendMenuW", parent, 2048, 0, 0) }
 	actionsMenu := group(m, "日常动作")
-	for i, name := range []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"} {
-		add(actionsMenu, uintptr(i+1), name, false)
-	}
-	screens := group(m, "屏幕边缘")
-	for i, a := range screenEdges {
-		add(screens, uintptr(3100+i), a.label, false)
-	}
-	windows := group(m, "窗口互动")
-	inside, outside := group(windows, "窗口内侧"), group(windows, "窗口外侧")
-	for i, a := range edges {
-		sub := outside
-		if a.Inside {
-			sub = inside
+	daily := []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"}
+	for _, i := range []int{4, 6, 7, 0, 1, 2, 5, 3} {
+		if i == 0 || i == 3 {
+			separator(actionsMenu)
 		}
-		add(sub, uintptr(3000+i), a.label, false)
+		add(actionsMenu, uintptr(i+1), daily[i], false)
 	}
-	if len(actors) == 2 {
-		for j, sub := range []uintptr{screens, inside, outside} {
-			for i, a := range pushes(j < 2) {
-				add(sub, uintptr(3200+j*2+i), a.label, false)
+	duo := len(actors) == 2
+	suffix := " · 单人"
+	if duo {
+		suffix = " · 双人"
+	}
+	games, sportMenu := group(m, "游乐场"+suffix), group(m, "运动场"+suffix)
+	labels := map[int]string{play.Swing: "荡秋千", play.Slide: "滑滑梯", play.Bounce: "跳蹦床", play.Dig: "挖沙", play.Castle: "堆沙堡", play.Kite: "放风筝", play.Hide: "花园躲猫猫", play.Taiji: "太极拳", play.Baji: "八极拳"}
+	for _, v := range sports {
+		labels[v.Kind] = v.label
+	}
+	if duo {
+		for _, cut := range play.Duets[play.IdleMeeting][:2] {
+			add(games, uintptr(2000+cut.Code), "相遇 · "+cut.Title, false)
+		}
+		separator(games)
+	}
+	kinds := []int{play.Swing, play.Slide, play.Bounce, play.Dig, play.Castle, play.Kite, play.Hide, play.Bag, play.Badminton, play.Jianzi, play.Football, play.Taiji, play.Baji}
+	for _, k := range kinds {
+		parent := games
+		if play.Sport(k) || k == play.Taiji || k == play.Baji {
+			parent = sportMenu
+		}
+		if k == play.Dig || k == play.Taiji {
+			separator(parent)
+		}
+		if duo {
+			sub := group(parent, labels[k])
+			cuts := play.Duets[k]
+			for i := len(cuts) - 1; i >= 0; i-- {
+				add(sub, uintptr(2000+cuts[i].Code), cuts[i].Title, false)
+			}
+		} else {
+			add(parent, uintptr(2000+k), labels[k], false)
+		}
+	}
+	visible := 0
+	for _, other := range pets {
+		if other.shown {
+			visible++
+		}
+	}
+	if duo && visible == 2 {
+		solo := group(games, "单人开场 · 等搭档加入")
+		for _, k := range kinds {
+			if k == play.Bag || k == play.Taiji {
+				separator(solo)
+			}
+			add(solo, uintptr(1000+k), labels[k], false)
+		}
+	}
+	screens, windows := group(m, "屏幕边缘"), group(m, "窗口边缘")
+	// Retain IDs into the drag tables. Only presentation order changes.
+	for j, sub := range []uintptr{screens, group(windows, "窗口内侧"), group(windows, "窗口外侧")} {
+		pool, base := edges, 3000
+		if j == 0 {
+			pool, base = screenEdges, 3100
+		}
+		for _, side := range []int{play.Left, play.Right, play.Top, play.Bottom} {
+			if side != play.Left {
+				separator(sub)
+			}
+			for i, a := range pool {
+				if a.Inside == (j < 2) && a.Side == side {
+					add(sub, uintptr(base+i), a.label, false)
+				}
+			}
+			if duo {
+				for i, a := range pushes(j < 2) {
+					if a.Side == side {
+						add(sub, uintptr(3200+j*2+i), a.label, false)
+					}
+				}
 			}
 		}
 	}
-	add(windows, 60, "拖到窗口或屏幕边缘吸附", !options.SnapOff)
-	sportTitle := "窗口运动 · 单人"
-	title := "游乐场 · 单人"
-	labels := [play.PeekLeft]string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "", "花园躲猫猫", "太极拳", "八极拳"}
-	if len(actors) == 2 {
-		sportTitle = "窗口运动 · 双人"
-		title = "游乐场 · 双人"
-		labels = [play.PeekLeft]string{"一起荡秋千 · 另一人推", "排队滑滑梯", "手拉手跳蹦床", "一起挖沙", "一起堆沙堡", "一起放风筝", "", "花园躲猫猫", "双人太极", "双人八极拳"}
-	}
-	sportMenu := group(m, sportTitle)
-	for i, v := range sports {
-		add(sportMenu, uintptr(61+i), v.label, false)
-	}
-	games := group(m, title)
-	for i, v := range labels {
-		if v != "" {
-			add(games, uintptr(20+i), v, false)
-		}
-	}
-	if len(actors) == 2 {
-		visible := 0
-		for _, other := range pets {
-			if other.shown {
-				visible++
-			}
-		}
-		var solo uintptr
-		if visible == 2 {
-			solo = group(m, "自己先玩 · 拖搭档加入")
-		}
-		extras := group(games, "更多双人动作")
-		for _, greeting := range play.Duets[play.IdleMeeting][:2] {
-			add(extras, uintptr(2000+greeting.Code), greeting.Title, false)
-		}
-		for k, title := range []string{"荡秋千", "滑滑梯", "跳蹦床", "挖沙", "堆沙堡", "放风筝", "丢沙包", "花园躲猫猫", "太极拳", "八极拳", "打羽毛球", "踢毽子", "踢足球"} {
-			if k >= play.PeekLeft {
-				k = play.Badminton + k - play.PeekLeft
-			}
-			if solo != 0 {
-				add(solo, uintptr(1000+k), title, false)
-			}
-			cut := play.Duets[k][0]
-			add(extras, uintptr(2000+cut.Code), cut.Title, false)
-		}
-
-	}
-	positions := group(m, "互动位置")
+	separator(m)
+	controls := group(m, "互动设置")
+	add(controls, 60, "拖到窗口或屏幕边缘吸附", !options.SnapOff)
+	positions := group(controls, "互动位置")
 	for i, name := range []string{"顶部", "中部", "底部"} {
 		height := options.Position.Height
 		add(positions, uintptr(94+i), name, height != nil && *height == float64(i)/2 || height == nil && i == 2)
 	}
+	strategies := group(controls, "随机编排 · "+modeNames[options.Mode])
+	add(strategies, 70, "随机演一场", false)
+	separator(strategies)
+	for i, name := range modeNames {
+		add(strategies, uintptr(71+i), name, i == options.Mode)
+	}
+	const frequencyID = 4000
+	frequencies := []string{"偶尔", "每次", "关闭"}
+	rate := options.DuoExit.Frequency
+	if rate < 0 || rate >= len(frequencies) {
+		rate = play.ExitOccasional
+	}
+	rates := group(controls, "退场频率 · "+frequencies[rate])
+	for i, label := range frequencies {
+		if i == play.ExitOccasional {
+			label += " · 每 4 场，至少间隔 90 秒"
+		}
+		add(rates, uintptr(frequencyID+i), label, i == rate)
+	}
 	exitModes := [...]string{"随机", "关闭", "指定组合"}
-	exitActions := [...]string{"踩云", "骑滑板车", "钻花丛"}
-	const exitModeID = 80
+	exitActions := [len(play.ExitActions)]string{"踩云", "骑滑板车", "钻花丛", "乘纸飞机", "坐泡泡", "乘星星列车", "钻魔术帽"}
+	const exitModeID = 4100
 	const exitActionID = exitModeID + len(exitModes)
 	const previewExitID = exitActionID + 2*len(exitActions)
 	if len(exitTeam) == 2 {
@@ -1302,13 +1347,13 @@ func (p *pet) menu() {
 		if mode < 0 || mode >= len(exitModes) {
 			mode = play.ExitRandom
 		}
-		exits := group(m, "双人离场 · "+exitModes[mode])
+		exits := group(controls, "双人退场 · "+exitModes[mode])
 		for i, label := range exitModes {
 			add(exits, uintptr(exitModeID+i), label, i == mode)
 		}
 		u("AppendMenuW", exits, 2048, 0, 0)
 		for i, actor := range exitTeam {
-			selected := options.DuoExit.Action(names[actor.idx]) - play.Fly
+			selected := slices.Index(play.ExitActions[:], options.DuoExit.Action(names[actor.idx]))
 			sub := group(exits, titles[actor.idx]+" · "+exitActions[selected])
 			for j, label := range exitActions {
 				add(sub, uintptr(exitActionID+i*len(exitActions)+j), label, selected == j)
@@ -1318,22 +1363,24 @@ func (p *pet) menu() {
 			add(exits, uintptr(previewExitID), "预览指定组合", false)
 		}
 	}
+	const sampleID = 4200
+	if current == nil {
+		samples := group(controls, "预览退场")
+		for i, label := range exitActions {
+			add(samples, uintptr(sampleID+i), label, false)
+		}
+	}
 	if current != nil && current.movable() {
 		if len(current.actors) == 2 {
 			add(m, 98, "交换分工", false)
 		}
 		add(m, 97, "结束互动", false)
 	}
-	strategies := group(m, "随机编排 · "+modeNames[options.Mode])
-	add(strategies, 70, "随机演一场", false)
-	for i, name := range modeNames {
-		add(strategies, uintptr(71+i), name, i == options.Mode)
-	}
 	u("AppendMenuW", m, 2048, 0, 0)
-	packs := group(m, "形象与导出")
+	packs := group(m, "角色与形象")
 	for i, o := range pets {
 		if o != p {
-			add(packs, uintptr(100+i), "显示"+titles[i], o.shown)
+			add(packs, uintptr(100+i), "显示 · "+titles[i], o.shown)
 		}
 	}
 	add(packs, 16, "打开形象目录（重启载入）", false)
@@ -1359,17 +1406,27 @@ func (p *pet) menu() {
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	if cmd >= sampleID && cmd < sampleID+uintptr(len(exitActions)) {
+		begin(actors, play.ExitActions[cmd-sampleID], nil, false)
+		return
+	}
+	if cmd >= frequencyID && cmd < frequencyID+uintptr(len(frequencies)) {
+		options.DuoExit.Frequency = int(cmd) - frequencyID
+		savePlay()
+		return
+	}
 	if exitCmd := int(cmd); len(exitTeam) == 2 && exitCmd >= exitModeID && exitCmd <= previewExitID {
 		switch {
 		case exitCmd == previewExitID:
-			begin(exitTeam, options.DuoExit.Action(names[exitTeam[0].idx]), nil, false)
+			startShow(exitTeam, options.DuoExit.Action(names[exitTeam[0].idx]), nil, false, false,
+				options.DuoExit.Action(names[exitTeam[1].idx]))
 			return
 		case exitCmd < exitActionID:
 			options.DuoExit.Mode = exitCmd - exitModeID
 		default:
 			n := exitCmd - exitActionID
 			actor := exitTeam[n/len(exitActions)]
-			options.DuoExit.Set(names[actor.idx], play.Fly+n%len(exitActions))
+			options.DuoExit.Set(names[actor.idx], play.ExitActions[n%len(exitActions)])
 		}
 		savePlay()
 		return
@@ -1448,13 +1505,9 @@ func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
 	switch cmd {
 	case 0:
 		return
-	case 20, 21, 22, 23, 24, 25, 26, 27, 28, 29:
-		begin(actors, int(cmd)-20, nil, false)
 	case 60:
 		options.SnapOff = !options.SnapOff
 		savePlay()
-	case 61, 62, 63, 64:
-		startGame(actors, sports[cmd-61].Kind, false)
 	case 70:
 		choose(actors, false)
 	case 71, 72, 73, 74, 75:
@@ -1555,7 +1608,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			p.stopTap()
 			schedule()
 			if current != nil && current.actors[0] == p && current.edge == nil && !current.movable() {
-				current.leave()
+				current.leave(false)
 				return 0
 			}
 			active = p
@@ -1624,7 +1677,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					return 0
 				}
 				if current != nil && current.actors[0] == p {
-					current.leave()
+					current.leave(false)
 					return 0
 				}
 				if moved {

@@ -34,6 +34,7 @@ var sceneSheets = [SceneCount][]string{
 	PeekLeft: {"outer"}, PeekRight: {"outer"}, InsideLeft: {"peek"}, InsideRight: {"peek"},
 	NapTop: {"sleep"}, Hammock: {"hammock"}, Hang: {"swing"}, SwingStand: {"swing"},
 	Fly: {"fly"}, Scoot: {"scoot"}, Garden: {"garden"},
+	PaperPlane: {"slide"}, SoapBubble: {"hide"}, StarTrain: {"fly"}, MagicHat: {"garden"},
 	Badminton: {"badminton", "overhead"}, Jianzi: {"feather"}, Football: {"football"},
 }
 

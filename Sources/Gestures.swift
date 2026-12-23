@@ -82,6 +82,8 @@ final class PetGesture {
     pending?.cancel()
     pending = nil
     if let motion, motion.height > 0 { pet.panel.setFrameOrigin(motion.start) }
+    if pet.dailyMotion == .jump { pet.dailyMotion = nil }
+    pet.endJump()
     motion = nil
     response = nil
     pet.seatedWave = nil
@@ -245,9 +247,10 @@ final class PetGesture {
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let stride = f.height * (large ? 0.92 : 0.32) * (reduced ? 0.25 : 1)
     let dx = min(b.maxX - f.maxX, max(b.minX - f.minX, stride * facing))
-    // The drawings include the first tenth of a panel height of lift.
-    // Only the extra height needs free screen space above the pet.
-    let rise = min(max(0, b.maxY - f.maxY), f.height * (large ? 0.52 : 0.20)) * (reduced ? 0 : 1)
+    if jump { pet.beginJump() }
+    let tall = packs[pet.index].jump.tall
+    let extra: CGFloat = tall ? (large ? 0.32 : 0) : (large ? 0.52 : 0.20)
+    let rise = reduced ? 0 : min(max(0, b.maxY - pet.panel.frame.maxY), f.height * extra)
     pet.nap = false
     pet.queue = []
     pet.next = 0
@@ -281,7 +284,10 @@ final class PetGesture {
     guard now >= m.time + delay else { return true }
     let t = CGFloat(min(1, max(0, (now - m.time - delay) / m.duration)))
     if m.steps == 0 {
-      pet.panel.setFrameOrigin(CGPoint(x: m.start.x, y: m.start.y + m.height * Self.arc(t)))
+      pet.panel.setFrameOrigin(
+        CGPoint(
+          x: m.start.x,
+          y: m.start.y + m.height * JumpPoses.flight(t, tall: packs[pet.index].jump.tall)))
       let pose = DailyMotion.jump.pose(
         at: t * m.duration, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
       pet.image = pose.image(pet.frames, jump: packs[pet.index].jump)
@@ -294,8 +300,9 @@ final class PetGesture {
     }
     if t >= 1 {
       motion = nil
+      pet.endJump()
       pet.save()
-      pet.queue = [(m.steps == 0 ? 8 : 2, m.steps == 0 ? 0.72 : 0.18)]
+      pet.queue = [(m.steps == 0 ? 0 : 2, 0.18)]
       pet.next = 0
     }
     return true

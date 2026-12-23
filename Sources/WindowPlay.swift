@@ -27,24 +27,31 @@ struct Rim {
   }
   static func choices(_ inside: Bool) -> [Rim] {
     let poses: [(Side, Int, String)] = [
-      (.left, inside ? 21 : 10, "左侧探头"), (.right, inside ? 22 : 11, "右侧探头"),
-      (.bottom, 12, "下沿挖宝"), (.top, inside ? 23 : 13, "上沿睡觉"),
-      (.bottom, inside ? 13 : 23, "下沿睡觉"), (.top, inside ? 14 : 24, "上沿荡秋千"),
-      (.bottom, inside ? 24 : 14, "下沿荡秋千"),
+      (.left, inside ? 21 : 10, "左侧 · 探头"), (.right, inside ? 22 : 11, "右侧 · 探头"),
+      (.bottom, 12, "下沿 · 挖宝"), (.top, inside ? 23 : 13, "上沿 · 睡觉"),
+      (.bottom, inside ? 13 : 23, "下沿 · 睡觉"), (.top, inside ? 14 : 24, "上沿 · 荡秋千"),
+      (.bottom, inside ? 24 : 14, "下沿 · 荡秋千"),
     ]
     return poses.map { Rim(side: $0.0, inside: inside, kind: $0.1, label: $0.2) }
   }
   static let stars: [Rim] = [
-    Rim(side: .left, inside: true, kind: 27, label: "左侧点星"),
-    Rim(side: .right, inside: true, kind: 28, label: "右侧点星"),
-    Rim(side: .top, inside: true, kind: 29, label: "上沿吊云摘星"),
-    Rim(side: .bottom, inside: true, kind: 30, label: "下沿跃过滚星"),
+    Rim(side: .left, inside: true, kind: 27, label: "左侧 · 点星"),
+    Rim(side: .right, inside: true, kind: 28, label: "右侧 · 点星"),
+    Rim(side: .top, inside: true, kind: 29, label: "上沿 · 吊云摘星"),
+    Rim(side: .bottom, inside: true, kind: 30, label: "下沿 · 跃过滚星"),
   ]
   static func pushes(_ inside: Bool) -> [Rim] {
     [
       Rim(side: .top, inside: inside, kind: inside ? 31 : 32, label: "上沿 · 帮忙推秋千"),
       Rim(side: .bottom, inside: inside, kind: inside ? 32 : 31, label: "下沿 · 帮忙推秋千"),
     ]
+  }
+  // Menu order must not change drag priority or Command-key cycling.
+  static func sections(inside: Bool, duo: Bool) -> [[Rim]] {
+    let items = choices(inside) + (inside ? stars : []) + (duo ? pushes(inside) : [])
+    return [Side.left, .right, .top, .bottom].map { side in
+      items.filter { $0.side == side }
+    }
   }
   static let screen = stars + choices(true)
   static let all = screen + choices(false)
@@ -495,7 +502,8 @@ final class Director {
   }
   func game(_ k: Int, _ team: [Pet], auto: Bool = false) {
     guard let pet = team.first else { return }
-    let anchor = Rim.sports.contains(k) ? DockTarget.find(pet, rims: [.sport(k)]) : nil
+    let base = Duet.base(k)
+    let anchor = Rim.sports.contains(base) ? DockTarget.find(pet, rims: [.sport(base)]) : nil
     controller.playground.play(k, team, target: anchor, automated: auto)
   }
   func random(_ team: [Pet], auto: Bool) {
@@ -645,42 +653,38 @@ final class Director {
     live.rim = candidate.rim
     return live
   }
-  func add(_ menu: NSMenu, _ team: [Pet]) {
-    guard let first = team.first else { return }
+  func add(_ menu: NSMenu, _ team: [Pet]) -> NSMenu {
+    let first = team[0]
     let screens = menu.group("屏幕边缘")
-    for rim in Rim.screen + (team.count == 2 ? Rim.pushes(true) : []) {
-      screens.addItem(
-        Item(rim.label) {
-          if let edge = DockTarget.screen(first, rims: [rim]) {
-            controller.playground.play(rim.kind, team, target: edge)
-          } else {
-            alert("无法放置动作", "当前屏幕的可用区域太小。")
-          }
-        })
-    }
-    let windows = menu.group("窗口互动")
-    for inside in [true, false] {
-      let actions = windows.group(inside ? "窗口内侧" : "窗口外侧")
-      for rim in Rim.choices(inside) + (inside ? Rim.stars : [])
-        + (team.count == 2 ? Rim.pushes(inside) : [])
-      {
-        actions.addItem(
-          Item(rim.label) {
-            if let target = DockTarget.find(first, rims: [rim], pin: true) {
-              controller.playground.play(rim.kind, team, target: target)
-            } else {
-              alert("没有可用的窗口边缘", inside ? "请放大同屏窗口或移开遮挡。" : "请给窗口外侧留出空间，全屏时可选择窗口内侧。")
-            }
-          })
+    let windows = menu.group("窗口边缘")
+    for (parent, screen, inside) in [
+      (screens, true, true), (windows.group("窗口内侧"), false, true),
+      (windows.group("窗口外侧"), false, false),
+    ] {
+      for (i, section) in Rim.sections(inside: inside, duo: team.count == 2).enumerated() {
+        if i > 0 { parent.addItem(.separator()) }
+        for rim in section {
+          parent.addItem(
+            Item(rim.label) {
+              let edge =
+                screen
+                ? DockTarget.screen(first, rims: [rim])
+                : DockTarget.find(first, rims: [rim], pin: true)
+              if let edge {
+                controller.playground.play(rim.kind, team, target: edge)
+              } else if screen {
+                alert("无法放置动作", "当前屏幕的可用区域太小。")
+              } else {
+                alert("没有可用的窗口边缘", inside ? "请放大同屏窗口或移开遮挡。" : "请给窗口外侧留出空间，全屏时可选择窗口内侧。")
+              }
+            })
+        }
       }
     }
-    windows.addItem(.separator())
-    windows.addItem(Item("拖到窗口或屏幕边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
-    let games = menu.group(team.count == 2 ? "窗口运动 · 双人" : "窗口运动 · 单人")
-    for (k, name) in zip(Rim.sports, Rim.sportNames) {
-      games.addItem(Item(name) { self.game(k, team) })
-    }
-    let height = menu.group("互动位置")
+    menu.addItem(.separator())
+    let controls = menu.group("互动设置")
+    controls.addItem(Item("拖到窗口或屏幕边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
+    let height = controls.group("互动位置")
     for (name, value): (String, CGFloat) in [("顶部", 1), ("中部", 0.5), ("底部", 0)] {
       height.addItem(
         Item(name, CourtHeight.saved == value) {
@@ -688,8 +692,9 @@ final class Director {
           controller.playground.setCourtHeight(value)
         })
     }
-    let settings = menu.group("随机编排 · " + Self.strategies[mode])
+    let settings = controls.group("随机编排 · " + Self.strategies[mode])
     settings.addItem(Item("随机演一场") { self.random(team, auto: false) })
+    settings.addItem(.separator())
     for (i, label) in Self.strategies.enumerated() {
       settings.addItem(
         Item(label, i == mode) {
@@ -697,6 +702,7 @@ final class Director {
           self.schedule()
         })
     }
+    return controls
   }
 }
 
@@ -704,6 +710,17 @@ func verifyRims() {
   let work = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
   let host = CGRect(x: -1500, y: 260, width: 960, height: 540)
   let display = HostWindow(id: 0, pid: 0, rect: work, work: work, display: 1)
+  for inside in [true, false] {
+    for duo in [true, false] {
+      let sections = Rim.sections(inside: inside, duo: duo)
+      let expected =
+        Rim.choices(inside) + (inside ? Rim.stars : []) + (duo ? Rim.pushes(inside) : [])
+      precondition(sections.flatMap { $0 }.map(\.kind).sorted() == expected.map(\.kind).sorted())
+      for (i, prefix) in ["左侧", "右侧", "上沿", "下沿"].enumerated() {
+        precondition(sections[i].allSatisfy { $0.label.hasPrefix(prefix + " · ") })
+      }
+    }
+  }
   for rim in Rim.screen {
     let b = rim.frame(work, in: work, height: 172, fraction: 0.5)!
     var pt = CGPoint(x: b.midX, y: b.midY)

@@ -12,19 +12,58 @@ struct DuoExit {
     }
   }
 
+  enum Frequency: Int, CaseIterable {
+    case occasional, always, never
+    var title: String {
+      switch self {
+      case .occasional: return "偶尔"
+      case .always: return "每次"
+      case .never: return "关闭"
+      }
+    }
+  }
+
+  struct Schedule {
+    private var count = 0
+    private var last: Double?
+    mutating func allow(_ frequency: Frequency, completed: Bool, now: Double) -> Bool {
+      switch frequency {
+      case .never: return false
+      case .always: break
+      case .occasional:
+        guard completed else { return false }
+        count += 1
+        guard count >= 4, last.map({ now - $0 >= 90 }) ?? true else { return false }
+      }
+      count = 0
+      last = now
+      return true
+    }
+  }
+
   enum Action: Int, CaseIterable {
     case cloud = 15
     case scooter, garden
+    case plane = 33
+    case bubble, train, hat
     var title: String {
       switch self {
       case .cloud: return "踩云"
       case .scooter: return "骑滑板车"
       case .garden: return "钻花丛"
+      case .plane: return "乘纸飞机"
+      case .bubble: return "坐泡泡"
+      case .train: return "乘星星列车"
+      case .hat: return "钻魔术帽"
       }
     }
   }
 
   let defaults: UserDefaults
+  var frequency: Frequency {
+    get { Frequency(rawValue: defaults.integer(forKey: "exitFrequency")) ?? .occasional }
+    nonmutating set { defaults.set(newValue.rawValue, forKey: "exitFrequency") }
+  }
   var mode: Mode {
     get { Mode(rawValue: defaults.integer(forKey: "duoExitMode")) ?? .random }
     nonmutating set { defaults.set(newValue.rawValue, forKey: "duoExitMode") }
@@ -46,15 +85,20 @@ struct DuoExit {
       case .random: break
       }
     }
-    let kind = deck.draw(Action.cloud.rawValue..<(Action.garden.rawValue + 1))
+    let kind = Action.allCases[deck.draw(Action.allCases.indices)].rawValue
     return (kind, kind)
   }
 
   func addMenu(
     _ menu: NSMenu, team: [(id: String, name: String)], preview: (() -> Void)? = nil
   ) {
+    let rate = menu.group("退场频率 · " + frequency.title)
+    for option in Frequency.allCases {
+      let title = option == .occasional ? "偶尔 · 每 4 场，至少间隔 90 秒" : option.title
+      rate.addItem(Item(title, frequency == option) { self.frequency = option })
+    }
     guard team.count == 2 else { return }
-    let exits = menu.group("双人离场 · " + mode.title)
+    let exits = menu.group("双人退场 · " + mode.title)
     for option in Mode.allCases {
       exits.addItem(Item(option.title, mode == option) { self.mode = option })
     }

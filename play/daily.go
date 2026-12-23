@@ -20,7 +20,8 @@ func LoadDailyJump(dir string) []*image.RGBA {
 }
 
 func loadStrips(dir, prefix string, start, pages int) []*image.RGBA {
-	const w, h = 288, 312
+	const w = 288
+	h := 312
 	frames := make([]*image.RGBA, 0, pages*8)
 	for index := 0; index < pages; index++ {
 		path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", prefix, start+index))
@@ -33,6 +34,9 @@ func loadStrips(dir, prefix string, start, pages int) []*image.RGBA {
 			return nil
 		}
 		config, err := png.DecodeConfig(bytes.NewReader(data))
+		if index == 0 && prefix == "hop" && config.Height == 936 {
+			h = 468
+		}
 		if err != nil || config.Width != 4*w || config.Height != 2*h {
 			return nil
 		}

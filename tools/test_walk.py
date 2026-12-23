@@ -66,3 +66,35 @@ with patch.dict(Pet.tick.__globals__, save=Mock(), settings={}):
             walker.tick()
         assert walker.pos == [0, 18]
 print("Wayland walking, drag hold, sleeping, visibility and saved positions passed")
+
+# Tall sheets must restore the footprint on completion and cancellation.
+for height in (312,468):
+    strip=[SimpleNamespace(get_height=lambda:height, index=i) for i in range(64)]
+    walker.frames=list(range(24))+strip
+    walker.action(4)
+    assert walker.hop_index==1 and walker.strip==strip
+    if height==468:walker.picture.set_size_request.assert_called_with(156,254)
+    for i in range(1,64):
+        assert walker.hop_tick()
+        walker.picture.set_from_paintable.assert_called_with(strip[i])
+    assert not walker.hop_tick() and not walker.hop_timer
+    walker.picture.set_size_request.assert_called_with(156,169)
+    walker.action(4)
+    walker.action(3)
+    assert walker.sleeping and not walker.hop_timer
+    walker.picture.set_size_request.assert_called_with(156,169)
+print("Wayland jump registration, ordered playback and cancellation passed")
+
+rotation=desktop["ExitRotation"]()
+for i in range(3):assert rotation.next("occasional",i) is None
+assert rotation.next("occasional",3) in desktop["EXITS"]
+for i in range(4,93):assert rotation.next("occasional",i) is None
+assert rotation.next("occasional",93) in desktop["EXITS"]
+assert rotation.next("never",500) is None
+rotation=desktop["ExitRotation"]()
+last=None
+for i in range(10):
+    run=[rotation.next("always",i) for _ in desktop["EXITS"]]
+    assert run[0]!=last and set(run)==set(desktop["EXITS"])
+    last=run[-1]
+print("Wayland departure cadence and seven-action rotation passed")

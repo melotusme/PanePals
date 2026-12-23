@@ -12,6 +12,9 @@ func TestSceneCodes(t *testing.T) {
 		count, first, second int
 		ok                   bool
 	}{
+		{"play", "33,36", 2, play.PaperPlane, play.MagicHat, true},
+		{"play", "34,35", 2, play.SoapBubble, play.StarTrain, true},
+		{"play", "33,18", 2, 0, 0, false},
 		{"play", "15,17", 2, play.Fly, play.Garden, true},
 		{"play", "16,16", 2, play.Scoot, play.Scoot, true},
 		{"pin", "15", 2, play.Fly, 0, true},
