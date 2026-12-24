@@ -2,6 +2,7 @@ package play
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"math"
 	"testing"
@@ -82,24 +83,93 @@ func TestSlowForm(t *testing.T) {
 	}
 }
 
-func TestInteractionResolution(t *testing.T) {
+func TestAnimationSizes(t *testing.T) {
+	if AnimationPercent(0) != 100 || AnimationPercent(-1) != 100 || AnimationPercent(999) != 100 {
+		t.Fatal("missing or invalid preferences must follow pet size")
+	}
+	for kind := range StageRatios {
+		for _, duo := range []bool{false, true} {
+			last := 0
+			for _, size := range AnimationSizes {
+				h := StageHeight(kind, 228, size, duo)
+				if h <= last || h != StageHeight(kind+alternateCut, 228, size, duo) {
+					t.Fatal("non-increasing size or inconsistent cut", kind, duo, size, h)
+				}
+				last = h
+			}
+			delta := StageHeight(kind, 448, 0, duo) - 2*StageHeight(kind, 224, 100, duo)
+			if delta < 0 || delta > 1 {
+				t.Fatal("large pet clipped by renderer resolution", kind)
+			}
+		}
+	}
+	for kind, figure := range map[int]int{HighFive: 390, Slide: 198, Bounce: 220, Swing: 240, Dig: 280, Taiji: 350, Fly: 269} {
+		visible := StageHeight(kind, 228, 100, true) * figure / H
+		if visible < 190 || visible > 220 {
+			t.Fatal("apparent height mismatch", kind, visible)
+		}
+	}
+}
+
+func TestAnimationBounds(t *testing.T) {
+	work := image.Rect(-5120, 0, 0, 1440)
+	small := image.Rect(-480, 120, 0, 400)
+	anchor := image.Rect(-2400, 1000, -2200, 1200)
 	for _, pet := range []int{94, 124, 172, 182, 320, 448, 1024} {
-		for _, kind := range []int{HighFive, Forehead, HighFive + alternateCut} {
-			h := StageHeight(kind, pet, true)
-			if h > 384 || h*418*416 > pet*363*576 {
-				t.Fatal("enlarged greeting", pet, h)
+		for _, size := range AnimationSizes {
+			r := (Placement{Bag, Bottom, true}).FrameSized(work, work, pet, .5, size, true)
+			if r.Empty() || !r.In(work) || r.Dx() > 6*r.Dy() || r.Min.X+r.Max.X != -5120 {
+				t.Fatal("wide court", r)
 			}
-			if pet < 320 && h*100 < pet*116 {
-				t.Fatal("undersized greeting", pet, h)
+			h := StageHeight(Slide, pet, size, true)
+			b := FreeStage(small, anchor, h)
+			if !b.In(small) || b.Dy()*3 != b.Dx()*2 || b.Empty() {
+				t.Fatal("small monitor", b)
+			}
+			for _, p := range []Placement{{InsideLeft, Left, true}, {Hang, Top, true}, {PeekLeft, Left, false}, {NapTop, Top, false}} {
+				b = p.FrameSized(small, work, pet, 1, size, true)
+				if b.Empty() || !b.In(work) || b.In(small) != p.Inside {
+					t.Fatal("dock", p, b)
+				}
 			}
 		}
-		if StageHeight(Bag, pet, true) > 304 || StageHeight(Bag, pet, false) > H {
-			t.Fatal(pet)
+	}
+	b := FreeStage(work, anchor, 580)
+	if b.Max.Y != anchor.Max.Y || b.Min.X+b.Max.X != anchor.Min.X+anchor.Max.X {
+		t.Fatal("resize moved the anchor", b)
+	}
+}
+
+func TestSeparateAnimationSizes(t *testing.T) {
+	settings := AnimationScales{DailyGroup: 75, MeetingGroup: 125, ScreenGroup: 150, SportsGroup: 200}
+	data, err := json.Marshal(settings)
+	var saved AnimationScales
+	if err != nil || json.Unmarshal(data, &saved) != nil {
+		t.Fatal("size preferences")
+	}
+	for _, q := range []struct {
+		kind   int
+		screen bool
+		want   int
+	}{
+		{HighFive, false, 125}, {Forehead, false, 125}, {Slide + alternateCut, false, 100},
+		{Bag, false, 200}, {Taiji + alternateCut, false, 200}, {Hang, true, 150}, {Hang, false, 100},
+		{StarBottom, true, 150}, {Garden, false, 100},
+	} {
+		if saved.Percent(StageGroup(q.kind, q.screen)) != q.want {
+			t.Fatal(q)
 		}
-		work := image.Rect(-5120, 0, 0, 1440)
-		r := (Placement{Bag, Bottom, true}).FrameLimited(work, work, pet, .5, 304)
-		if r.Empty() || r.Dy() > 304 || r.Dx() > 6*r.Dy() || r.Min.X+r.Max.X != -5120 {
-			t.Fatal("wide court", r)
+	}
+	if saved.Percent(DailyGroup) != 75 || saved.Percent(TapGroup) != 100 || saved.Percent(JumpGroup) != 100 {
+		t.Fatal("independent daily sizes")
+	}
+	work, idle := image.Rect(-1920, 0, 0, 1080), image.Rect(-1100, 600, -908, 808)
+	for _, size := range AnimationSizes {
+		for _, tall := range []bool{false, true} {
+			b := PoseFrame(work, idle, size, tall)
+			if !b.In(work) || b.Max.Y != idle.Max.Y || b.Dx() != 192*size/100 || b.Min.X+b.Max.X != idle.Min.X+idle.Max.X {
+				t.Fatal("scaled pose", b)
+			}
 		}
 	}
 }

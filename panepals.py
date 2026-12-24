@@ -56,7 +56,13 @@ GREETINGS = (
     ("forehead", (0,10,18,25,32,43,50,59), (206,119,68,26,-6,96,75,39), (9,10,11,12,2,17,15,8)),
 )
 
-def greeting_drawings(pet, key, fallback, mirror):
+ANIMATION_SIZES=(75,100,125,150,200)
+
+def animation_size(group):
+    n=settings.get("animationSize."+group)
+    return n if n in ANIMATION_SIZES else 100
+
+def greeting_drawings(pet, key, fallback, mirror, width):
     path=pet.art_dir/f"cel-{key}.png"
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size>8<<20:
@@ -72,18 +78,18 @@ def greeting_drawings(pet, key, fallback, mirror):
         size=w//4
         for n in range(8):
             cell=sheet.new_subpixbuf(n%4*size,n//4*size,size,size)
-            cell=cell.scale_simple(156,156,GdkPixbuf.InterpType.BILINEAR)
-            reach=78
+            cell=cell.scale_simple(width,width,GdkPixbuf.InterpType.BILINEAR)
+            reach=width/2
             if cell.get_has_alpha():
                 pixels=cell.get_pixels()
                 stride=cell.get_rowstride()
-                right=max(x for y in range(156) for x in range(156)
+                right=max(x for y in range(width) for x in range(width)
                           if pixels[y*stride+x*4+3]>=48)
-                reach=right-77
+                reach=right+1-width/2
             cells.append((Gdk.Texture.new_for_pixbuf(cell.flip(True) if mirror else cell),reach))
         return cells
     except (GLib.Error,OSError,ValueError):
-        return [(pet.frames[i],57) for i in fallback]
+        return [(pet.frames[i],57*width/PET_W) for i in fallback]
 
 TAPS = (
     (0,2,3,4,16,17,4,2), (1,2,3,16,17,15,2,0), (9,10,15,3,16,4,2,0),
@@ -159,12 +165,14 @@ class Departure:
         for edge in (Layer.Edge.RIGHT,Layer.Edge.BOTTOM):Layer.set_anchor(w,edge,True)
         screen=first.window.get_display().get_monitors().get_item(0).get_geometry()
         right=sum(p.pos[0]+PET_W//2 for p in pair)//len(pair)
-        Layer.set_margin(w,Layer.Edge.RIGHT,max(0,min(right-216,screen.width-432)))
-        Layer.set_margin(w,Layer.Edge.BOTTOM,max(0,min(first.pos[1],screen.height-288)))
+        h=min(330*animation_size("exit")//100,screen.height,screen.width*2//3)//2*2
+        width=h*3//2
+        Layer.set_margin(w,Layer.Edge.RIGHT,max(0,min(right-width//2,screen.width-width)))
+        Layer.set_margin(w,Layer.Edge.BOTTOM,max(0,min(first.pos[1],screen.height-h)))
         self.picture=Gtk.Picture()
         self.picture.set_can_shrink(True)
         w.set_child(self.picture)
-        w.set_default_size(432,288)
+        w.set_default_size(width,h)
         click=Gtk.GestureClick.new()
         click.set_button(0)
         click.connect("pressed",lambda *_:self.finish())
@@ -224,14 +232,20 @@ class Meeting:
             self.origins=self.origins[::-1]
         key,self.ticks,self.gaps,fallback=GREETINGS[self.app.turn%len(GREETINGS)]
         self.app.turn=(self.app.turn+1)%(2*len(GREETINGS))
-        self.sheets=[greeting_drawings(p,key,fallback,i==1) for i,p in enumerate(self.pair)]
+        monitor=host.window.get_display().get_monitors().get_item(0).get_geometry()
+        width=min(184*animation_size("meeting")//100,monitor.width*2//5,monitor.height)
+        self.sheets=[greeting_drawings(p,key,fallback,i==1,width) for i,p in enumerate(self.pair)]
+        self.height=min(self.height,monitor.height-width)
+        self.gaps=[g*width/918 for g in self.gaps]
         self.timer=0
         self.frame=0
-        monitor=host.window.get_display().get_monitors().get_item(0).get_geometry()
-        self.center=max(117,min(host.pos[0],monitor.width-290))
+        margin=round(width*.73)
+        self.center=max(margin,min(host.pos[0]+(PET_W-width)//2,monitor.width-margin-width))
         for p in self.pair:
             p.action(0)
             p.seq=[]
+            p.picture.set_size_request(width,width)
+            p.picture.set_pixel_size(width)
         self.app.meeting=self
         self.step()
 
@@ -246,7 +260,9 @@ class Meeting:
             return False
         for i,p in enumerate(self.pair):
             texture,reach=self.sheets[i][n]
-            p.place(self.center+(1-2*i)*(reach+self.gaps[n]*.17),self.height)
+            right=round(self.center+(1-2*i)*(reach+self.gaps[n]))
+            Layer.set_margin(p.window,Layer.Edge.RIGHT,right)
+            Layer.set_margin(p.window,Layer.Edge.BOTTOM,self.height)
             p.picture.set_from_paintable(texture)
         self.frame+=1
         duration=(self.ticks+(78,))[n+1]-self.ticks[n]
@@ -258,6 +274,7 @@ class Meeting:
             GLib.source_remove(self.timer)
         for p,origin in zip(self.pair,self.origins):
             p.place(*origin)
+            p.pose_size()
             p.picture.set_from_paintable(p.frames[0])
             p.last=0
         self.app.meeting=None
@@ -333,6 +350,20 @@ class Pet:
         Layer.set_margin(self.window,Layer.Edge.RIGHT,self.pos[0])
         Layer.set_margin(self.window,Layer.Edge.BOTTOM,self.pos[1])
 
+    def pose_size(self,group=None,tall=False):
+        # Only the surface moves. Saved coordinates always describe idle.
+        screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
+        scale=animation_size(group)/100 if group else 1
+        scale=min(scale,screen.width/PET_W,screen.height/PET_H)
+        width=round(PET_W*scale)
+        height=round(PET_H*scale*(1.5 if tall else 1))
+        height=min(height,screen.height-self.pos[1] if tall else screen.height)
+        self.picture.set_pixel_size(width)
+        self.picture.set_size_request(width,height)
+        right=self.pos[0]+(PET_W-width)//2
+        Layer.set_margin(self.window,Layer.Edge.RIGHT,max(0,min(right,screen.width-width)))
+        Layer.set_margin(self.window,Layer.Edge.BOTTOM,min(self.pos[1],screen.height-height))
+
     def neighbours(self):
         return [p for p in self.app.pets if p is not self and p.window.get_visible()]
 
@@ -357,6 +388,7 @@ class Pet:
             self.hop_timer=0
             self.picture.set_size_request(PET_W,PET_H)
             self.picture.set_from_paintable(self.frames[0])
+        self.pose_size()
         self.dragging=True
         self.touch=(x/max(1,self.picture.get_width())-.5,.5-y/max(1,self.picture.get_height()))
         self.origin=self.pos
@@ -414,8 +446,11 @@ class Pet:
         elif not self.sleeping and random.randrange(2):
             dx,dy=self.touch
             self.react(random.choice(tap_pair(dx,dy)),dx<0)
+        elif self.sleeping:
+            self.action(0)
         else:
-            self.action(0 if self.sleeping else 1)
+            self.action(1)
+            self.pose_group="tap"
 
     def edge(self,side):
         screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
@@ -423,11 +458,12 @@ class Pet:
         self.place(*((screen.width-172,y),(0,y),(x,screen.height-210),(x,0))[side])
         settings[self.key]=self.pos
         save()
-        self.react((3,3,0,4)[side],side==1 or (side>=2 and x<screen.width/2-78))
+        self.react((3,3,0,4)[side],side==1 or (side>=2 and x<screen.width/2-78),"screen")
 
-    def react(self,kind,mirror):
+    def react(self,kind,mirror,group="tap"):
         self.action(0)
         self.seq=[]
+        self.pose_size(group)
         frames=jump_drawings(self.art_dir,kind,mirror)
         if not frames:
             frames=[self.frames[i] for i in TAPS[kind]]
@@ -450,6 +486,7 @@ class Pet:
             self.hop_timer=0
             self.picture.set_size_request(PET_W,PET_H)
         self.sleeping=n==3
+        self.pose_group="jump" if n==4 else "daily"
         self.mirror_wave=False
         self.seq=sequences[n]
         self.next_event=time.monotonic()+random.uniform(24,50)
@@ -458,10 +495,7 @@ class Pet:
         if n==4 and len(self.frames)==24+64:
             self.seq=[]
             self.strip=self.frames[24:]
-            if self.strip[0].get_height()==468:
-                screen=self.window.get_display().get_monitors().get_item(0).get_geometry()
-                height=min(round(PET_H*1.5),max(PET_H,screen.height-self.pos[1]))
-                self.picture.set_size_request(PET_W,height)
+            self.pose_size("jump",self.strip[0].get_height()==468)
             self.hop_index=0
             self.hop_tick()
             self.hop_timer=GLib.timeout_add(40,self.hop_tick)
@@ -469,7 +503,7 @@ class Pet:
     def hop_tick(self):
         if self.hop_index>=len(self.strip):
             self.hop_timer=0
-            self.picture.set_size_request(PET_W,PET_H)
+            self.pose_size()
             self.picture.set_from_paintable(self.frames[0])
             self.last=0
             return False
@@ -491,6 +525,7 @@ class Pet:
         if self.hop_timer or not self.window.get_visible():
             return True
         now=time.monotonic()
+        group=self.pose_group if self.seq or self.sleeping else None
         if self.seq:
             if 9<=self.seq[0]<=14 and any(p.dragging for p in self.app.pets):
                 return True
@@ -517,6 +552,9 @@ class Pet:
             self.blink=now+random.uniform(3,5)
         else:
             pose=0
+        if group or self.last!=pose or getattr(self,"draw_group",None):
+            self.pose_size(group)
+            self.draw_group=group
         if self.last!=pose:
             frame=self.frames[pose]
             if self.mirror_wave and pose in (3,4):
@@ -529,11 +567,11 @@ class Pet:
         if self.app.meeting:
             self.app.meeting.finish()
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
-        def section(name):
+        def section(name,parent=box):
             group=Gtk.Expander(label=name)
             child=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=1)
             group.set_child(child)
-            box.append(group)
+            parent.append(group)
             return child
         target=section("日常动作")
         def item(title,fn):
@@ -558,6 +596,24 @@ class Pet:
                 save()
             for value,label in (("occasional","偶尔 · 每 4 场，至少间隔 90 秒"),("always","每次"),("never","关闭")):
                 item(("✓ " if settings.get("exitFrequency","occasional")==value else "")+label,lambda v=value:choose_rate(v))
+        sizes=section("大小设置",section("外观与配置"))
+        groups=[("daily","日常动作"),("jump","跳一跳"),("tap","点击回应"),
+                ("meeting","双人相遇"),("screen","屏幕边缘")]
+        if stage_available():groups.append(("exit","退场"))
+        def select_size(key,value):
+            settings["animationSize."+key]=value
+            save()
+        for key,label in groups:
+            selected=animation_size(key)
+            target=section(f"{label} · {selected}%",sizes)
+            for n in ANIMATION_SIZES:
+                item(("✓ " if selected==n else "")+f"{n}%"+(" · 跟随待机（默认）" if n==100 else ""),
+                     lambda key=key,n=n:select_size(key,n))
+        def reset_sizes():
+            for key,_ in groups:settings.pop("animationSize."+key,None)
+            save()
+        target=sizes
+        item("所有动画恢复 100%",reset_sizes)
         target=section("切换画风 · "+STYLES[self.app.art_style])
         for key,label in STYLES.items():
             if style_dirs(self.app.packs,key):

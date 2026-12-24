@@ -89,6 +89,7 @@ type pet struct {
 	mirrorWave      bool
 	jump            []*image.RGBA
 	jumpFrame       int // 1-based while playing, zero for the normal pose sequence
+	poseGroup       play.AnimationGroup
 }
 
 var pets []*pet
@@ -120,24 +121,29 @@ func (p *pet) size(m monitorInfo) {
 	p.w = p.h * 192 / 208
 }
 func (p *pet) draw(n int, mirror bool) {
-	p.paint(frames[p.idx][n], p.pos, pt{p.w, p.h}, mirror)
+	p.paintPose(frames[p.idx][n], mirror, false)
 	p.last = n
+}
+func (p *pet) poseBox(tall bool) image.Rectangle {
+	idle := petBox(p.pos, pt{p.w, p.h})
+	percent := options.AnimationSizes.Percent(p.poseGroup)
+	if !tall && percent == 100 {
+		return idle
+	}
+	return play.PoseFrame(monitor(p.hwnd).Work.box(), idle, percent, tall)
+}
+func (p *pet) paintPose(im image.Image, mirror, tall bool) {
+	b := p.poseBox(tall)
+	p.paint(im, pt{int32(b.Min.X), int32(b.Min.Y)}, pt{int32(b.Dx()), int32(b.Dy())}, mirror)
 }
 func (p *pet) redraw() {
 	if len(p.tap) > 0 {
-		p.paint(p.tap[0], p.pos, pt{p.w, p.h}, p.tapLeft)
+		p.paintPose(p.tap[0], p.tapLeft, false)
 		return
 	}
 	if p.jumpFrame > 0 {
 		im := p.jump[p.jumpFrame-1]
-		at, size := p.pos, pt{p.w, p.h}
-		if im.Rect.Dy() == 468 {
-			size.y = min(p.h*3/2, max(p.h, p.pos.y+p.h-monitor(p.hwnd).Work.t))
-			size.x = min(p.w, size.y*288/468)
-			at.x += (p.w - size.x) / 2
-			at.y -= size.y - p.h
-		}
-		p.paint(im, at, size, false)
+		p.paintPose(im, false, im.Rect.Dy() == 468)
 		return
 	}
 	p.draw(p.last, false)
@@ -258,11 +264,12 @@ var sports = []activity{
 }
 
 type preferences struct {
-	ArtStyle string `json:",omitempty"`
-	Mode     int
-	SnapOff  bool
-	Position play.Position
-	DuoExit  play.DuoExit
+	ArtStyle       string               `json:",omitempty"`
+	AnimationSizes play.AnimationScales `json:",omitempty"`
+	Mode           int
+	SnapOff        bool
+	Position       play.Position
+	DuoExit        play.DuoExit
 }
 
 var options = preferences{Mode: 2}
@@ -409,7 +416,7 @@ func findDisplay(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 		if drop != nil {
 			f, score = k.ScreenDrop(work, petBox(p.pos, pt{p.w, p.h}), image.Pt(int(drop.x), int(drop.y)), int(max(18, min(96, p.h*16/100))))
 		}
-		if score >= nearest || k.FrameLimited(work, work, int(p.h), f, dockLimit()).Empty() {
+		if score >= nearest || k.FrameSized(work, work, int(p.h), f, options.AnimationSizes.Percent(play.ScreenGroup), false).Empty() {
 			continue
 		}
 		best = &target{display: id, activity: k, fraction: f, pinned: pinned, impact: drop != nil}
@@ -440,7 +447,8 @@ func findEdge(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 				}
 				f, delta = k.Drop(rim, petBox, image.Pt(int(drop.x), int(drop.y)))
 			}
-			box := k.FrameLimited(r, work, int(p.h), f, dockLimit())
+			size := options.AnimationSizes.Percent(play.StageGroup(k.Kind, false))
+			box := k.FrameSized(r, work, int(p.h), f, size, drop == nil && len(p.participants()) == 2)
 			if k.Court() && !box.Empty() {
 				box = options.Position.Place(box, r.Intersect(work), false)
 			}
@@ -492,7 +500,7 @@ func petBox(at, size pt) image.Rectangle {
 func (p *pet) neighbours() (boxes []image.Rectangle, peers []*pet) {
 	for _, other := range pets {
 		if other != nil && other != p && other.shown {
-			boxes = append(boxes, petBox(other.pos, pt{other.w, other.h}))
+			boxes = append(boxes, petBox(other.pos, pt{other.w, other.h}).Union(other.poseBox(false)))
 			peers = append(peers, other)
 		}
 	}
@@ -520,7 +528,7 @@ func (p *pet) meet(cur pt) *meeting {
 		return nil
 	}
 	source := play.IdleMeeting
-	box := petBox(host.pos, pt{host.w, host.h})
+	box := host.poseBox(false)
 	var frame *image.RGBA
 	if current != nil && current.actors[0] == host {
 		if len(current.actors) != 1 || current.solo == nil {
@@ -632,7 +640,8 @@ func (p *pet) pulse() {
 		b = image.Rect(x, y, x+w, y+58)
 	} else if a != nil {
 		host, work, ok := a.geometry()
-		b = a.FrameLimited(host, work, int(p.h), a.fraction, dockLimit())
+		size := options.AnimationSizes.Percent(play.StageGroup(a.Kind, a.display != 0))
+		b = a.FrameSized(host, work, int(p.h), a.fraction, size, false)
 		if !ok || b.Empty() {
 			hideHint()
 			return
@@ -714,13 +723,16 @@ func drawHintText(dc uintptr, pixels []uint32, w, h int32) {
 		}
 	}
 }
+func (s *show) group() play.AnimationGroup {
+	return play.StageGroup(s.scene.Kind, s.edge != nil && s.edge.display != 0)
+}
 func (s *show) follow() bool {
 	a := s.edge
 	box, work, ok := a.geometry()
 	if !ok {
 		return false
 	}
-	frame := a.FrameLimited(box, work, int(s.actors[0].h), a.fraction, dockLimit())
+	frame := a.FrameSized(box, work, int(s.actors[0].h), a.fraction, options.AnimationSizes.Percent(s.group()), len(s.actors) == 2)
 	if frame.Empty() {
 		return false
 	}
@@ -728,9 +740,16 @@ func (s *show) follow() bool {
 	if a.Court() {
 		frame = options.Position.Place(frame, s.bounds, false)
 	}
+	s.setFrame(frame)
+	return true
+}
+func (s *show) setFrame(frame image.Rectangle) {
 	s.pos = pt{int32(frame.Min.X), int32(frame.Min.Y)}
 	s.size = pt{int32(frame.Dx()), int32(frame.Dy())}
-	return true
+}
+func (s *show) sizeFree(anchor image.Rectangle) {
+	h := play.StageHeight(s.scene.Kind, int(s.actors[0].h), options.AnimationSizes.Percent(s.group()), len(s.actors) == 2)
+	s.setFrame(play.FreeStage(s.bounds, anchor, h))
 }
 func (s *show) releaseDrag() {
 	// A single docked pet detaches into the ordinary drag handler, which still owns capture.
@@ -759,22 +778,12 @@ func (s *show) leave(completed bool) {
 		stopShow()
 		return
 	}
-	if s.edge != nil && s.edge.Side <= play.Right {
-		s.size.x *= 2
-		a := monitor(s.actors[0].hwnd).Work
-		s.size.x = min(s.size.x, a.r-a.l)
-		s.size.y = s.size.x * 2 / 3
-		s.pos.x = max(a.l, min(a.r-s.size.x, s.pos.x-s.size.x/4))
-	}
-	if s.edge != nil && s.edge.Court() {
-		w := s.size.y * 3 / 2
-		s.pos.x += (s.size.x - w) / 2
-		s.size.x = w
-	}
 	s.waitForPartner = false
 	s.solo = nil
 	s.scene = next
 	s.edge = nil
+	s.bounds = monitor(s.actors[0].hwnd).Work.box()
+	s.sizeFree(petBox(s.pos, s.size))
 	s.start = time.Now()
 }
 func transparent(p *pet, on bool) {
@@ -847,12 +856,6 @@ func (p *pet) participants() []*pet {
 func begin(actors []*pet, kind int, edge *target, automated bool) {
 	startShow(actors, kind, edge, automated, false)
 }
-func dockLimit() int {
-	if options.ArtStyle != "" {
-		return 304
-	}
-	return play.H
-}
 
 func startShow(actors []*pet, kind int, edge *target, automated, joining bool, secondExit ...int) {
 	previous := current
@@ -863,11 +866,6 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 	}
 	p := actors[0]
 	a := monitor(p.hwnd).Work
-	h := min(int32(play.StageHeight(kind, int(p.h), options.ArtStyle != "")), (a.r-a.l-12)*2/3, a.b-a.t-12)
-	h = max(2, h/2*2)
-	w := h * 3 / 2
-	x := max(a.l, min(a.r-w, p.pos.x+p.w/2-w/2))
-	y := max(a.t, min(a.b-h, p.pos.y+p.h-h))
 	cast := play.Cast{frames[p.idx]}
 	if len(actors) == 2 {
 		other := actors[1]
@@ -880,7 +878,8 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 	} else {
 		scene = play.New(kind, cast)
 	}
-	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: scene, start: time.Now(), pos: pt{x, y}, size: pt{w, h}, bounds: a.box()}
+	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: scene, start: time.Now(), bounds: a.box()}
+	current.sizeFree(petBox(p.pos, pt{p.w, p.h}))
 	if joining && previous != nil && (previous.actors[0] == p || len(actors) > 1 && actors[1] == previous.actors[0]) {
 		current.pos, current.size, current.bounds = previous.pos, previous.size, previous.bounds
 		age := time.Since(previous.start).Seconds()
@@ -959,6 +958,7 @@ func (p *pet) stopJump() {
 		return
 	}
 	p.jumpFrame = 0
+	p.poseGroup = ""
 	u("SetTimer", p.hwnd, 1, 140, 0)
 	p.draw(0, false)
 }
@@ -966,6 +966,7 @@ func (p *pet) stopJump() {
 func (p *pet) stopTap() {
 	if len(p.tap) > 0 {
 		p.tap = nil
+		p.poseGroup = ""
 		u("SetTimer", p.hwnd, 1, 140, 0)
 		p.draw(0, false)
 	}
@@ -977,18 +978,22 @@ func (p *pet) react(at pt) {
 	dx := float64(at.x-p.pos.x)/float64(p.w) - .5
 	dy := .5 - float64(at.y-p.pos.y)/float64(p.h)
 	p.tapLeft = dx < 0
+	p.poseGroup = play.TapGroup
 	p.tap = frames[p.idx].Tap(packDirs[p.idx], play.TapChoice(dx, dy, rand.IntN(2)))
 	p.redraw()
 	u("SetTimer", p.hwnd, 1, 40, 0)
 }
 func (p *pet) play(i int) {
 	p.stopTap()
+	p.stopJump()
+	p.poseGroup = play.DailyGroup
 	p.mirrorWave = false
 	p.step = 0
 	p.wait = 0
 	p.nap = i == 3
 	p.seq = actions[i]
 	if i == 6 {
+		p.poseGroup = play.JumpGroup
 		// Only allocate the extra drawings for a character that actually
 		// jumps. A pack without the full strip keeps its original sequence.
 		if p.jump == nil {
@@ -1002,7 +1007,6 @@ func (p *pet) play(i int) {
 			return
 		}
 	}
-	p.stopJump()
 	if i == 4 {
 		p.step = 18
 		p.dir = 1
@@ -1059,7 +1063,8 @@ func (p *pet) tick() {
 		}
 		want := max(area.l-p.pos.x, min(area.r-p.pos.x-width, int32(p.dir)*dx))
 		boxes, peers := p.neighbours()
-		step, blocker := play.WalkStep(petBox(p.pos, pt{p.w, p.h}), int(want), boxes)
+		feet := petBox(p.pos, pt{p.w, p.h}).Union(p.poseBox(false))
+		step, blocker := play.WalkStep(feet, int(want), boxes)
 		p.pos.x += int32(step)
 		if blocker >= 0 {
 			peers[blocker].waveBack(-p.dir)
@@ -1082,6 +1087,7 @@ func (p *pet) tick() {
 		return
 	}
 	if p.wait == 0 {
+		p.poseGroup = ""
 		p.draw(0, false)
 	}
 	p.wait++
@@ -1382,8 +1388,8 @@ func (p *pet) menu() {
 			add(samples, uintptr(sampleID+i), label, false)
 		}
 	}
-	if current != nil && current.movable() {
-		if len(current.actors) == 2 {
+	if current != nil {
+		if current.movable() && len(current.actors) == 2 {
 			add(m, 98, "交换分工", false)
 		}
 		add(m, 97, "结束互动", false)
@@ -1409,8 +1415,9 @@ func (p *pet) menu() {
 	}
 	add(packs, 13, "安装单人形象到 ChatGPT / Codex", false)
 	add(packs, 14, "打开 Orca 导入目录", false)
-	settings := group(m, "设置")
-	sub := group(settings, fmt.Sprintf("大小 · %d px", p.h))
+	settings := group(m, "外观与配置")
+	sizes := group(settings, "大小设置")
+	sub := group(sizes, fmt.Sprintf("待机大小 · %d px", p.h))
 	for i, v := range play.Heights {
 		label := fmt.Sprintf("%d px", v)
 		if i == 0 {
@@ -1418,6 +1425,38 @@ func (p *pet) menu() {
 		}
 		add(sub, uintptr(i+40), label, preset == v)
 	}
+	const resetSizeID, animationSizeID = 4299, 4300
+	groups := []struct {
+		key   play.AnimationGroup
+		label string
+	}{
+		{play.DailyGroup, "日常动作"}, {play.JumpGroup, "跳一跳"}, {play.TapGroup, "点击回应"},
+		{play.MeetingGroup, "双人相遇"}, {play.PlaygroundGroup, "游乐场"}, {play.SportsGroup, "运动场"},
+		{play.ScreenGroup, "屏幕边缘"}, {play.WindowGroup, "窗口边缘"}, {play.ExitGroup, "退场"},
+	}
+	const count = len(play.AnimationSizes)
+	for i, category := range groups {
+		if i == 0 || category.key == play.MeetingGroup {
+			separator(sizes)
+		}
+		selected := options.AnimationSizes.Percent(category.key)
+		addChoices := func(parent uintptr) {
+			sub := group(parent, fmt.Sprintf("%s · %d%%", category.label, selected))
+			for j, percent := range play.AnimationSizes {
+				label := fmt.Sprintf("%d%%", percent)
+				if percent == 100 {
+					label += " · 跟随待机（默认）"
+				}
+				add(sub, uintptr(animationSizeID+i*count+j), label, percent == selected)
+			}
+		}
+		addChoices(sizes)
+		if current != nil && category.key == current.group() {
+			addChoices(m)
+		}
+	}
+	separator(sizes)
+	add(sizes, resetSizeID, "所有动画恢复 100%", false)
 	add(settings, 11, "回到右下角", false)
 	on, _ := login(false)
 	add(settings, 12, "登录时启动", on)
@@ -1425,6 +1464,36 @@ func (p *pet) menu() {
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	if cmd == resetSizeID || cmd >= animationSizeID && cmd < animationSizeID+uintptr(len(groups)*count) {
+		var changed play.AnimationGroup
+		if cmd == resetSizeID {
+			options.AnimationSizes = nil
+		} else {
+			n := int(cmd) - animationSizeID
+			changed = groups[n/count].key
+			if options.AnimationSizes == nil {
+				options.AnimationSizes = make(play.AnimationScales)
+			}
+			options.AnimationSizes[changed] = play.AnimationSizes[n%count]
+		}
+		savePlay()
+		for _, actor := range pets {
+			if actor.shown && actor.poseGroup != "" && (changed == "" || actor.poseGroup == changed) &&
+				(current == nil || !slices.Contains(current.actors, actor)) {
+				actor.redraw()
+			}
+		}
+		if current != nil && (changed == "" || current.group() == changed) {
+			if current.edge == nil {
+				current.sizeFree(petBox(current.pos, current.size))
+				if !play.IsExit(current.scene.Kind) && (len(current.actors) == 2 || play.Sport(current.scene.Kind)) {
+					current.positionFree()
+				}
+			}
+			current.render()
+		}
+		return
+	}
 	if cmd >= sampleID && cmd < sampleID+uintptr(len(exitActions)) {
 		begin(actors, play.ExitActions[cmd-sampleID], nil, false)
 		return
@@ -1696,6 +1765,10 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 					}
 					if !moved {
 						p.stopJump()
+						if p.poseGroup != "" {
+							p.poseGroup = ""
+							p.draw(p.last, false)
+						}
 						if !options.SnapOff {
 							u("SetTimer", p.hwnd, 1, 45, 0)
 						}
@@ -1754,6 +1827,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 						p.react(anchor)
 					} else {
 						p.play(1)
+						p.poseGroup = play.TapGroup
 					}
 				}
 			}
@@ -1775,9 +1849,6 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			return 0
 		case 0x205:
-			if current != nil && !current.movable() {
-				stopShow()
-			}
 			p.menu()
 			return 0
 		case 0x10:

@@ -212,6 +212,7 @@ final class TouchInteraction {
         playing = (contact, now)
         pet.dailyMotion = nil
         pet.queue = []
+        pet.showPoseSize(.touch)
         pet.mouseNear = true
         pet.greetAfter = now + 3
         pet.surprise = max(pet.surprise, now + 5)
@@ -226,6 +227,7 @@ final class TouchInteraction {
     let elapsed = now - playing.start
     if elapsed >= playing.contact.action.duration {
       self.playing = nil
+      pet.restorePoseSize()
       pet.image = pet.frames[0]
       pet.next = now + 0.25
     } else {

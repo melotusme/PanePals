@@ -86,6 +86,28 @@ for height in (312,468):
     walker.picture.set_size_request.assert_called_with(156,169)
 print("Wayland jump registration, ordered playback and cancellation passed")
 
+with patch.dict(Pet.tick.__globals__,settings={"animationSize.daily":75,"animationSize.jump":150,
+                                              "animationSize.meeting":125,"animationSize.tap":-1}):
+    before=walker.pos[:]
+    walker.pose_size("daily")
+    walker.picture.set_size_request.assert_called_with(117,127)
+    walker.pose_size("tap")
+    walker.picture.set_size_request.assert_called_with(156,169)
+    walker.action(4)
+    walker.picture.set_size_request.assert_called_with(234,380)
+    walker.action(0)
+    walker.picture.set_size_request.assert_called_with(156,169)
+    assert walker.pos==before
+    app.turn=0
+    sleeper.origin=sleeper.pos[:]
+    with patch.dict(Pet.tick.__globals__,greeting_drawings=Mock(return_value=[(None,60)]*8)):
+        meeting=desktop["Meeting"](walker,sleeper)
+        walker.picture.set_size_request.assert_called_with(230,230)
+        meeting.finish()
+        assert walker.pos==before and app.meeting is None
+        walker.picture.set_size_request.assert_called_with(156,169)
+print("Wayland per-category sizes, invalid settings and idle restoration passed")
+
 rotation=desktop["ExitRotation"]()
 for i in range(3):assert rotation.next("occasional",i) is None
 assert rotation.next("occasional",3) in desktop["EXITS"]

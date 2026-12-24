@@ -51,6 +51,7 @@ final class PetGesture {
   private var pending: DispatchWorkItem?
   private var motion: Motion?
   var jumping: Bool { motion?.steps == 0 }
+  var moving: Bool { motion != nil }
   func footprint(_ box: CGRect) -> CGRect {
     guard let motion, motion.steps == 0 else { return box }
     // Keep the landing spot clear even at the top of a jump.
@@ -83,7 +84,7 @@ final class PetGesture {
     pending = nil
     if let motion, motion.height > 0 { pet.panel.setFrameOrigin(motion.start) }
     if pet.dailyMotion == .jump { pet.dailyMotion = nil }
-    pet.endJump()
+    pet.restorePoseSize()
     motion = nil
     response = nil
     pet.seatedWave = nil
@@ -242,15 +243,15 @@ final class PetGesture {
   }
 
   private func launch(_ pet: Pet, jump: Bool, large: Bool, facing: CGFloat) {
+    pet.showPoseSize(jump ? .jump : .daily)
     let f = pet.panel.frame
     let b = pet.boundsOnScreen
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let stride = f.height * (large ? 0.92 : 0.32) * (reduced ? 0.25 : 1)
     let dx = min(b.maxX - f.maxX, max(b.minX - f.minX, stride * facing))
-    if jump { pet.beginJump() }
     let tall = packs[pet.index].jump.tall
     let extra: CGFloat = tall ? (large ? 0.32 : 0) : (large ? 0.52 : 0.20)
-    let rise = reduced ? 0 : min(max(0, b.maxY - pet.panel.frame.maxY), f.height * extra)
+    let rise = reduced ? 0 : min(max(0, b.maxY - f.maxY), pet.idleFrame.height * extra)
     pet.nap = false
     pet.queue = []
     pet.next = 0
@@ -269,10 +270,12 @@ final class PetGesture {
     if let response {
       let elapsed = now - response.start
       if elapsed < TapReaction.duration {
+        pet.showPoseSize(.tap)
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         pet.image = response.reaction.image(packs[pet.index], reduced ? 0.48 : elapsed)
       } else {
         self.response = nil
+        pet.restorePoseSize()
         pet.image = pet.frames[0]
         pet.next = now + 0.18
       }
@@ -294,13 +297,13 @@ final class PetGesture {
     } else {
       let box = pet.panel.frame
       let dx = m.start.x + m.dx * t * t * (3 - 2 * t) - box.minX
-      let step = WalkSpace.step(dx, from: box, past: pet.neighbours).dx
+      let step = WalkSpace.step(dx, from: box.union(pet.idleFrame), past: pet.neighbours).dx
       pet.panel.setFrameOrigin(box.offsetBy(dx: step, dy: 0).origin)
       pet.strideFrame(min(m.steps - 1, Int(t * CGFloat(m.steps))), pet.direction)
     }
     if t >= 1 {
       motion = nil
-      pet.endJump()
+      pet.restorePoseSize()
       pet.save()
       pet.queue = [(m.steps == 0 ? 0 : 2, 0.18)]
       pet.next = 0

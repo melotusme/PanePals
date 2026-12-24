@@ -144,7 +144,7 @@ extension Pet {
   var walkingFrame: CGRect {
     let box = panel.frame
     if drag != nil { return CGRect(origin: start, size: box.size) }
-    return gesture.footprint(box)
+    return gesture.footprint(box).union(idleFrame)
   }
 
   var neighbours: [CGRect] { walkingPeers.map(\.walkingFrame) }

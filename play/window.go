@@ -24,34 +24,22 @@ const (
 func (p Placement) Court() bool { return Sport(p.Kind) }
 func Sport(k int) bool          { return k == Bag || k >= Badminton && k <= Football }
 
-// StageHeight is measured in backing pixels. On the 576px stage a greeting
-// fills about 418px, compared to 363px in a standing 416px frame. Preserve
-// that apparent height. Wider shots use smaller figures and a lower budget.
-func StageHeight(kind, pet int, styled bool) int {
-	ratio, limit := 155, H
-	if styled {
-		limit = 304
-	}
-	if base := BaseScene(kind); base == HighFive || base == Forehead {
-		ratio = 118
-		if styled {
-			limit = 384
-		}
-	}
-	return min(pet*ratio/100, limit)
-}
-
 func (p Placement) Frame(host, work image.Rectangle, height int, f float64) image.Rectangle {
-	return p.FrameLimited(host, work, height, f, H)
+	return p.FrameSized(host, work, height, f, 100, false)
 }
 
-func (p Placement) FrameLimited(host, work image.Rectangle, height int, f float64, limit int) image.Rectangle {
+func (p Placement) FrameSized(host, work image.Rectangle, height int, f float64, percent int, duo bool) image.Rectangle {
 	r := host.Intersect(work)
 	if r.Empty() || f < 0 || f > 1 {
 		return image.Rectangle{}
 	}
+	h := max(96, StageHeight(p.Kind, height, percent, duo))
 	if p.Court() {
-		h := min(limit, r.Dy(), r.Dx()*2/3, max(height*17/10, min(320, (r.Dx()+5)/6)))
+		// Fill ordinary courts at 100%, without letting an ultrawide
+		// host overpower a small pet or the user's chosen magnification.
+		fill := min(height*2, 320, (r.Dx()+5)/6)
+		h = max(h, fill*AnimationPercent(percent)/100)
+		h = min(h, r.Dy(), r.Dx()*2/3)
 		if h < 96 {
 			return image.Rectangle{}
 		}
@@ -59,12 +47,10 @@ func (p Placement) FrameLimited(host, work image.Rectangle, height int, f float6
 		x := r.Min.X + (r.Dx()-width)/2
 		return image.Rect(x, r.Max.Y-h, x+width, r.Max.Y)
 	}
-	height = min(height, limit*100/155)
 	if !p.Inside {
 		k := [4]int{PeekLeft, PeekRight, NapTop, Hang}[p.Side]
-		return DockFrame(k, host, work, height, f)
+		return dockAtHeight(k, host, work, h, f)
 	}
-	h := height * 155 / 100
 	if p.Side <= Right {
 		h = min(h, r.Dy(), r.Dx()*4/3)
 		if h < 96 {

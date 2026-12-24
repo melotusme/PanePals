@@ -28,6 +28,12 @@ func sceneCodes(mode, code string, count int) (int, int, bool) {
 
 func main() {
 	a := os.Args[1:]
+	if len(a) == 1 && a[0] == "sizes" {
+		if json.NewEncoder(os.Stdout).Encode(play.StageRatios) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(a) == 1 && a[0] == "duets" {
 		if json.NewEncoder(os.Stdout).Encode(play.Duets) != nil {
 			os.Exit(1)

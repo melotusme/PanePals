@@ -65,31 +65,53 @@ final class Pet: NSImageView {
   var mouseNear = false
   var greetAfter = 0.0
   var queue: [(Int, Double)] = []
+  private var playingDaily = false
   var next: Double = 0, surprise: Double = 0
   let gesture = PetGesture()
   let touch = TouchInteraction()
   var dailyMotion: DailyMotion? {
-    willSet { if dailyMotion == .jump { endJump() } }
+    willSet { if dailyMotion == .jump { restorePoseSize() } }
   }
-  // A tall sheet reserves space above the seated pose. Keep the original
-  // foot line, width and saved desktop position, even on interruption.
-  private var restingHeight: CGFloat?
-  func beginJump() {
-    guard restingHeight == nil, packs[index].jump.tall else { return }
-    var box = panel.frame
-    restingHeight = box.height
-    box.size.height = min(box.height * 1.5, max(box.height, boundsOnScreen.maxY - box.minY))
-    imageAlignment = .alignBottom
-    panel.setFrame(box, display: false)
+  private(set) var poseGroup: AnimationGroup?
+  private var poseOrigin: (idle: CGRect, x: CGFloat)?
+  var idleFrame: CGRect {
+    guard let origin = poseOrigin else { return panel.frame }
+    var idle = origin.idle
+    // Only walking changes the saved position. Jump height and the
+    // horizontal adjustment at a screen edge belong to this pose alone.
+    let work = boundsOnScreen
+    idle.origin.x = max(work.minX, min(work.maxX - idle.width,
+      idle.minX + panel.frame.minX - origin.x))
+    return idle
   }
-  func endJump() {
-    guard let height = restingHeight else { return }
-    restingHeight = nil
-    var box = panel.frame
-    box.size.height = height
-    panel.setFrame(box, display: false)
+  func showPoseSize(_ group: AnimationGroup) {
+    guard poseGroup != group else { return }
+    restorePoseSize()
+    poseGroup = group
+    let tall = group == .jump && packs[index].jump.tall
+    let percent = group.size
+    guard tall || percent != 100 else { return }
+    let idle = panel.frame
+    let frame = AnimationGroup.frame(idle, in: boundsOnScreen, percent: percent, tall: tall)
+    imageAlignment = tall ? .alignBottom : .alignCenter
+    panel.setFrame(frame, display: false)
+    poseOrigin = (idle, panel.frame.minX)
+  }
+  func restorePoseSize() {
+    defer { poseGroup = nil }
+    guard poseOrigin != nil else { return }
+    let idle = idleFrame
+    poseOrigin = nil
+    panel.setFrame(idle, display: false)
     imageAlignment = .alignCenter
-    image = frames[0]
+    if poseGroup == .jump { image = frames[0] }
+  }
+  func refreshPoseSize() {
+    guard let group = poseGroup, !gesture.moving else { return }
+    let pose = image
+    restorePoseSize()
+    showPoseSize(group)
+    image = pose
   }
   private var dailyTick = 0
   private var stroll = Stroll(facing: 1)
@@ -137,7 +159,7 @@ final class Pet: NSImageView {
     if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
     save()
   }
-  func save() { prefs.set(NSStringFromPoint(panel.frame.origin), forKey: key) }
+  func save() { prefs.set(NSStringFromPoint(idleFrame.origin), forKey: key) }
   static let actions = ["挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "醒来", "画给你看", "跳一跳", "捉迷藏"]
   static func poses(_ n: Int) -> [(Int, Double)] {
     switch n {
@@ -153,7 +175,8 @@ final class Pet: NSImageView {
     }
   }
   func performAction(_ n: Int) {
-    if gesture.jumping { gesture.cancel(self) }
+    if gesture.active { gesture.cancel(self) }
+    restorePoseSize()
     touch.reset()
     seatedWave = nil
     dailyMotion = DailyMotion(rawValue: n)
@@ -161,6 +184,7 @@ final class Pet: NSImageView {
     next = 0
     surprise = ProcessInfo.processInfo.systemUptime + Double.random(in: 22...39)
     queue = Self.poses(n)
+    playingDaily = !queue.isEmpty
     nap = n == 3
     if dailyMotion == .walk {
       stroll = Stroll(facing: panel.frame.midX > boundsOnScreen.midX ? -1 : 1)
@@ -174,9 +198,11 @@ final class Pet: NSImageView {
     }
     if let seatedWave {
       if let pose = seatedWave.pose(at: time) {
+        showPoseSize(.daily)
         image = DailyMotion.Pose(slot: pose.slot).image(frames, facing: pose.facing)
       } else {
         self.seatedWave = nil
+        restorePoseSize()
         image = frames[0]
         next = time + 0.18
       }
@@ -198,10 +224,11 @@ final class Pet: NSImageView {
       if motion == .walk {
         // Leave the drag target still until the invitation has been resolved.
         guard !controller.pets.contains(where: { $0.drag != nil }) else { return }
+        showPoseSize(.daily)
         let box = panel.frame
         let peers = walkingPeers
         let step = stroll.advance(
-          box, in: boundsOnScreen, past: peers.map(\.walkingFrame), reduced: reduced)
+          box.union(idleFrame), in: boundsOnScreen, past: peers.map(\.walkingFrame), reduced: reduced)
         if step.dx != 0 { panel.setFrameOrigin(box.offsetBy(dx: step.dx, dy: 0).origin) }
         switch step.drawing {
         case .stride(let pose):
@@ -214,12 +241,13 @@ final class Pet: NSImageView {
           image = TapReaction(kind: 3, facing: stroll.facing).image(packs[index], elapsed)
         case .rest:
           dailyMotion = nil
+          restorePoseSize()
           image = frames[0]
           save()
         }
         return
       }
-      if dailyTick == 0 { beginJump() }
+      if dailyTick == 0 { showPoseSize(.jump) }
       let elapsed = Double(dailyTick) / JumpPoses.fps
       image = motion.pose(at: elapsed, reduced: reduced).image(frames, jump: packs[index].jump)
       dailyTick += 1
@@ -228,16 +256,21 @@ final class Pet: NSImageView {
     }
     if queue.isEmpty {
       if nap {
+        showPoseSize(.daily)
         image = frames[7]
         next = time + 1
         return
       }
+      restorePoseSize()
+      playingDaily = false
       if time > surprise && controller.director.mode > 1 && !controller.sessions.expanded {
         performAction(
           ([0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])).randomElement()!)
         return
       }
       queue = [(0, Double.random(in: 2.5...5)), (1, 0.13)]
+    } else if playingDaily {
+      showPoseSize(.daily)
     }
     let (pose, delay) = queue.removeFirst()
     image = frames[pose]
@@ -441,33 +474,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if !exports.items.isEmpty {
       people.addItem(withTitle: "双人组合", action: nil, keyEquivalent: "").submenu = exports
     }
-    let display = menu.group("外观与位置")
-    for (name, key) in [("始终置顶", "top"), ("鼠标穿透", "pass"), ("偶尔散步", "roam")] {
-      display.addItem(
-        Item(name, prefs.bool(forKey: key)) {
-          prefs.set(!prefs.bool(forKey: key), forKey: key)
-          self.refresh()
-        })
-    }
-    for (name, key, values) in [
-      ("大小", "size", [96, 124, 148, 172, 200, 228, 256, 288, 320, 384, 448, 512, 576, 640, 768]),
-      ("不透明度", "alpha", [60, 80, 100]),
-    ] {
-      let root = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-      let sub = NSMenu()
-      for n in values {
-        let a = key == "alpha"
-        let v = Double(n) / (a ? 100 : 1)
-        sub.addItem(
-          Item("\(n)" + (a ? "%" : " pt"), prefs.double(forKey: key) == v) {
-            prefs.set(v, forKey: key)
-            self.refresh(!a)
-          })
-      }
-      root.submenu = sub
-      display.addItem(root)
-    }
-    display.addItem(Item("回到屏幕右下角") { self.refresh(true) })
+    addAppearance(to: menu)
     PetGesture.addGuide(menu)
     let conversation = menu.group("会话与提醒")
     conversation.addItem(Item("展开会话", sessions.expanded) { self.sessions.show(active) })
@@ -490,6 +497,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 }
 if CommandLine.arguments.contains("--verify") {
+  verifyAnimationSizes()
   verifyRims()
   verifyEncounters()
   verifyDuoExit()

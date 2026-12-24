@@ -56,11 +56,14 @@ struct Rim {
   static let screen = stars + choices(true)
   static let all = screen + choices(false)
   func frame(_ host: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat,
-             limit: CGFloat = 576) -> CGRect? {
+             size: Int = 100, duo: Bool = false) -> CGRect? {
     let clip = host.intersection(work)
     guard !clip.isEmpty, (0...1).contains(fraction) else { return nil }
+    let desired = max(96, StageSizing.height(kind, pet: height, duo: duo, size: size))
     if court {
-      let h = min(limit, clip.height, clip.width / 1.5, max(height * 1.7, min(320, clip.width / 6)))
+      let fill = min(height * 2, 320, ceil(clip.width / 6))
+      let scaled = floor(fill * CGFloat(StageSizing.percent(size)) / 100)
+      let h = min(clip.height, clip.width / 1.5, max(desired, scaled))
       guard h >= 96 else { return nil }
       let w = min(clip.width, h * 6)
       return CGRect(
@@ -75,7 +78,7 @@ struct Rim {
     }
     let h =
       vertical
-      ? min(limit, height * 1.55, free / 0.75, clip.height) : min(limit, height * 1.55, free, clip.width / 1.5)
+      ? min(desired, free / 0.75, clip.height) : min(desired, free, clip.width / 1.5)
     guard h >= 96 else { return nil }
     let w = h * (vertical ? 0.75 : 1.5)
     let x: CGFloat
@@ -184,11 +187,9 @@ struct DockTarget {
     screen(pet, rims: Rim.screen, drop: point)
       ?? find(pet, rims: Rim.all, drop: point, pin: true)
   }
-  func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
-    let limit = StageSizing.limit(
-      styled: controller.artStyle != .original, scale: pet.panel.backingScaleFactor)
-    return rim.frame(window.rect, in: window.work, height: pet.panel.frame.height,
-                     fraction: fraction, limit: limit)
+  func frame(_ window: HostWindow, _ pet: Pet, duo: Bool = false) -> CGRect? {
+    rim.frame(window.rect, in: window.work, height: pet.idleFrame.height,
+              fraction: fraction, size: AnimationGroup.stage(rim.kind, screen: window.display != nil).size, duo: duo)
   }
   // Work-area edges remain available on a bare desktop. A drop in the
   // menu bar or Dock is projected back to the nearest usable pixel.
@@ -215,7 +216,7 @@ struct DockTarget {
     let tolerance = max(18, min(56, box.height * 0.16))
     for rim in rims where rim.inside && !rim.court {
       let f = rim.vertical ? (at.y - r.minY) / r.height : (at.x - r.minX) / r.width
-      guard rim.frame(r, in: r, height: box.height, fraction: f) != nil else { continue }
+      guard rim.frame(r, in: r, height: box.height, fraction: f, size: AnimationGroup.screen.size) != nil else { continue }
       let pointer: CGFloat
       switch rim.side {
       case .left: pointer = at.x - r.minX
@@ -234,7 +235,8 @@ struct DockTarget {
     }
     return best
   }
-  static func find(_ pet: Pet, rims: [Rim], drop: NSPoint? = nil, pin: Bool = false) -> DockTarget?
+  static func find(_ pet: Pet, rims: [Rim], drop: NSPoint? = nil, pin: Bool = false,
+                   duo: Bool = false) -> DockTarget?
   {
     let box = drop.map { pet.dragFrame(at: $0) } ?? pet.panel.frame
     var best: DockTarget?
@@ -254,7 +256,7 @@ struct DockTarget {
         guard delta < distance else { continue }
         let target = DockTarget(
           host: window, rim: rim, fraction: fraction, pinned: pin, impact: drop != nil)
-        guard let rect = target.frame(window, pet) else { continue }
+        guard let rect = target.frame(window, pet, duo: duo) else { continue }
         var contact = at
         switch rim.side {
         case .left: contact.x = clip.minX + 1
@@ -523,7 +525,7 @@ final class Director {
       let first = edges.draw(0..<pool.count)
       var order = pool
       let preferred = order.remove(at: first)
-      if let anchor = DockTarget.find(pet, rims: [preferred] + order.shuffled()) {
+      if let anchor = DockTarget.find(pet, rims: [preferred] + order.shuffled(), duo: team.count == 2) {
         controller.playground.play(anchor.rim.kind, team, target: anchor, automated: auto)
         return
       }
@@ -674,7 +676,7 @@ final class Director {
               let edge =
                 screen
                 ? DockTarget.screen(first, rims: [rim])
-                : DockTarget.find(first, rims: [rim], pin: true)
+                : DockTarget.find(first, rims: [rim], pin: true, duo: team.count == 2)
               if let edge {
                 controller.playground.play(rim.kind, team, target: edge)
               } else if screen {
@@ -713,16 +715,33 @@ final class Director {
 
 func verifyRims() {
   let wide = CGRect(x: 0, y: 0, width: 5120, height: 1440)
-  for scale: CGFloat in [1, 2] {
-    for pet: CGFloat in [94, 172, 320, 1024] {
-      for base in [25, 26, 0] {
-        let h = StageSizing.height(base, pet: pet, work: wide.size, styled: true, scale: scale)
-        precondition(h * scale <= (base == 0 ? 304 : 384))
-        if base != 0 { precondition(h * 418 / 576 <= pet * 363 / 416) }
+  precondition(StageSizing.ratios.count == 37)
+  precondition(StageSizing.percent(0) == 100 && StageSizing.percent(999) == 100)
+  let anchor = CGRect(x: 2200, y: 40, width: 210, height: 228)
+  for duo in [false, true] {
+    for base in StageSizing.ratios.indices {
+      var previous: CGFloat = 0
+      for size in StageSizing.sizes {
+        let box = StageSizing.free(base, pet: 228, duo: duo, size: size, anchor: anchor, work: wide)
+        precondition(box.height > previous && box.width == box.height * 1.5)
+        precondition(box.midX == anchor.midX && box.minY == anchor.minY && wide.contains(box))
+        previous = box.height
       }
-      let b = Rim.sport(Rim.sports[0]).frame(wide, in: wide, height: pet, fraction: 0.5,
-        limit: StageSizing.limit(styled: true, scale: scale))!
-      precondition(b.height * scale <= 304 && b.midX == wide.midX && b.width <= 6 * b.height)
+    }
+  }
+  precondition(StageSizing.height(25, pet: 228, duo: true, size: 100) == 307)
+  precondition(StageSizing.height(101, pet: 228, duo: true, size: 100) == 581)
+  for pet: CGFloat in [96, 172, 320, 1024] {
+    for size in StageSizing.sizes {
+      let b = Rim.sport(6).frame(wide, in: wide, height: pet, fraction: 0.5, size: size)!
+      precondition(wide.contains(b) && b.midX == wide.midX && b.width <= 6 * b.height)
+      let small = CGRect(x: -480, y: 80, width: 480, height: 280)
+      let free = StageSizing.free(1, pet: pet, duo: true, size: size, anchor: anchor, work: small)
+      precondition(small.contains(free) && free.width == free.height * 1.5)
+      for rim in Rim.screen {
+        let edge = rim.frame(small, in: small, height: pet, fraction: 1, size: size, duo: true)!
+        precondition(small.contains(edge))
+      }
     }
   }
   let work = CGRect(x: -1920, y: 0, width: 1920, height: 1080)

@@ -1,19 +1,31 @@
 import Cocoa
 
-// Match play.StageHeight. Convert the pixel budget to points exactly once.
-// The default greeting silhouette occupies 418/576 of the stage, while the
-// standing pose occupies 363/416 of its window.
+// Layout uses points. The renderer's pixel grid and the screen's backing
+// scale affect sampling, never the physical size of a performance.
 enum StageSizing {
-  static func limit(styled: Bool, scale: CGFloat, greeting: Bool = false) -> CGFloat {
-    (styled ? (greeting ? 384 : 304) : 576) / max(1, scale)
+  static let sizes = [75, 100, 125, 150, 200]
+  static func percent(_ value: Int) -> Int { sizes.contains(value) ? value : 100 }
+  struct Ratio: Decodable { let solo, duo: Int }
+  static let ratios: [Ratio] = {
+    guard let url = Bundle.main.url(forResource: "StageSizes", withExtension: "json"),
+      let data = try? Data(contentsOf: url),
+      let table = try? JSONDecoder().decode([Ratio].self, from: data)
+    else { return [] }
+    return table
+  }()
+  static func height(_ kind: Int, pet: CGFloat, duo: Bool, size: Int) -> CGFloat {
+    let base = Duet.base(kind)
+    let ratio = ratios.indices.contains(base) ? ratios[base] : Ratio(solo: 175, duo: 175)
+    return floor(pet * CGFloat(duo ? ratio.duo : ratio.solo) * CGFloat(percent(size)) / 10000)
   }
-
-  static func height(_ base: Int, pet: CGFloat, work: CGSize, styled: Bool, scale: CGFloat) -> CGFloat {
-    let greeting = base == 25 || base == 26
+  static func free(_ kind: Int, pet: CGFloat, duo: Bool, size: Int,
+                   anchor: CGRect, work: CGRect) -> CGRect {
+    let desired = height(kind, pet: pet, duo: duo, size: size)
     let available = min(work.height - 12, (work.width - 12) / 1.5)
-    let budget = limit(styled: styled, scale: scale, greeting: greeting)
-    let h = min(available, budget, pet * (greeting ? 1.18 : 1.55))
-    return max(2, floor(h / 2) * 2)
+    let h = max(2, floor(min(available, desired) / 2) * 2)
+    let w = h * 1.5
+    return CGRect(x: max(work.minX, min(work.maxX - w, anchor.midX - w / 2)),
+                  y: max(work.minY, min(work.maxY - h, anchor.minY)), width: w, height: h)
   }
 }
 
@@ -100,7 +112,7 @@ final class Playground: NSImageView {
     guard let target = dock, let pet = actors.first, now >= nextFollow else { return }
     nextFollow = now + 0.08
     guard
-      let host = target.host.refreshed(), let rect = target.frame(host, pet)
+      let host = target.host.refreshed(), let rect = target.frame(host, pet, duo: actors.count == 2)
     else {
       stop()
       return
@@ -188,7 +200,7 @@ final class Playground: NSImageView {
           ? (desired.midY - clip.minY) / clip.height : (desired.midX - clip.minX) / clip.width
         anchor.fraction = min(1, max(0, f))
       }
-      guard let frame = anchor.frame(anchor.host, pet) else { return }
+      guard let frame = anchor.frame(anchor.host, pet, duo: actors.count == 2) else { return }
       dock = anchor
       panel.setFrame(frame, display: false)
     } else if let work = NSScreen.screens.first(where: { $0.frame.contains(pos) })?.visibleFrame {
@@ -250,10 +262,28 @@ final class Playground: NSImageView {
   override func rightMouseDown(with event: NSEvent) {
     let menu = NSMenu()
     menu.addItem(controller.reviewItem())
+    if let group = animationGroup { group.addMenu(to: menu) }
+    controller.addAppearance(to: menu)
     addSwap(menu)
     addExitMenu(menu, actors)
     menu.addItem(Item("结束互动") { self.stop() })
     NSMenu.popUpContextMenu(menu, with: event, for: self)
+  }
+  var animationGroup: AnimationGroup? {
+    currentKind.map { AnimationGroup.stage($0, screen: dock?.host.display != nil) }
+  }
+  func resizeStage() {
+    guard playing, let pet = actors.first, let kind = currentKind, let group = animationGroup else { return }
+    if dock != nil {
+      nextFollow = 0
+      follow(ProcessInfo.processInfo.systemUptime)
+      return
+    }
+    let work = panel.screen?.visibleFrame ?? pet.boundsOnScreen
+    let rect = StageSizing.free(kind, pet: pet.panel.frame.height, duo: actors.count == 2,
+                                size: group.size, anchor: panel.frame, work: work)
+    panel.setFrame(rect, display: false)
+    if movesAsGroup { positionFree(in: work) }
   }
   func stop() {
     if startDrag != nil { controller.director.cancel() }
@@ -467,32 +497,20 @@ final class Playground: NSImageView {
     }
     for pet in team { pet.gesture.cancel(pet) }
     let bounds = first.boundsOnScreen
-    let old = first.panel.frame
-    let height = StageSizing.height(
-      base, pet: old.height, work: bounds.size, styled: controller.artStyle != .original,
-      scale: first.panel.backingScaleFactor)
-    let width = height * 1.5
-    panel.setFrame(
-      NSRect(
-        x: max(bounds.minX, min(bounds.maxX - width, old.midX - width / 2)),
-        y: max(bounds.minY, min(bounds.maxY - height, old.minY)), width: width, height: height),
-      display: false)
     if let target {
-      guard let frame = target.frame(target.host, first) else {
+      guard let frame = target.frame(target.host, first, duo: team.count == 2) else {
         p.terminate()
         stop()
         return
       }
       panel.setFrame(frame, display: false)
-    }
-    if continuing {
-      let screen = panel.screen?.visibleFrame ?? bounds
-      let w = min(screen.width, previous.height * 1.5)
-      let x = max(screen.minX, min(screen.maxX - w, previous.midX - w / 2))
-      panel.setFrame(NSRect(x: x, y: previous.minY, width: w, height: w / 1.5), display: false)
+    } else if !keepStage {
+      let work = continuing ? panel.screen?.visibleFrame ?? bounds : bounds
+      let frame = StageSizing.free(kind, pet: first.panel.frame.height, duo: team.count == 2,
+        size: AnimationGroup.stage(kind).size, anchor: continuing ? previous : first.panel.frame, work: work)
+      panel.setFrame(frame, display: false)
     }
     sport = Rim.sports.contains(base)
-    if keepStage && target == nil { panel.setFrame(previous, display: false) }
     if !leaving && !joining && target == nil && (team.count > 1 || sport) {
       positionFree(in: bounds)
     }

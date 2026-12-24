@@ -9,11 +9,14 @@ import (
 // Fit the transparent stage entirely outside the target. A half-width
 // viewport is sufficient for the two peek scenes.
 func DockFrame(kind int, r, work image.Rectangle, height int, fraction float64) image.Rectangle {
+	return dockAtHeight(kind, r, work, StageHeight(kind, height, 100, false), fraction)
+}
+
+func dockAtHeight(kind int, r, work image.Rectangle, h int, fraction float64) image.Rectangle {
 	if fraction < 0 || fraction > 1 || r.Empty() {
 		return image.Rectangle{}
 	}
 	vertical := kind == PeekLeft || kind == PeekRight
-	h := height * 155 / 100
 	clip := r.Intersect(work)
 	if vertical {
 		free := work.Max.X - r.Max.X
