@@ -278,6 +278,7 @@ final class Item: NSMenuItem {
 }
 final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var pets = [Pet]()
+  var artStyle = ArtStyle.original
   let bar = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   var timer: Timer?
   let sessions = SessionCenter()
@@ -317,7 +318,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     updater.start()
   }
   lazy var updater = Updater()
-  func reloadPacks() {
+  @discardableResult
+  func reloadPacks(style requested: ArtStyle? = nil) -> Bool {
+    let base = Pack.all(in: packsRoot)
+    let choice = requested ?? ArtStyle(rawValue: prefs.string(forKey: ArtStyle.preference) ?? "") ?? .original
+    let next = choice.cast(base)
+    if requested != nil && next == nil { return false }
     director.cancel()
     review?.close()
     playground.stop()
@@ -325,9 +331,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       pet.panel.orderOut(nil)
       pet.panel.contentView = nil
     }
-    packs = Pack.all(in: packsRoot)
+    artStyle = next == nil ? .original : choice
+    packs = next ?? base
     pets = packs.indices.map(Pet.init)
     separatePets()
+    return true
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
@@ -384,6 +392,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     preview.addItem(reviewItem(active))
     preview.addItem(reviewItem(active, touches: true))
     menu.addItem(.separator())
+    addStyles(menu)
     menu.addItem(withTitle: "角色与形象", action: nil, keyEquivalent: "").submenu = people
     for i in pets.indices {
       let pet = pets[i]
@@ -501,6 +510,7 @@ if CommandLine.arguments.contains("--verify") {
       to: dest.appendingPathComponent("pet.json"))
   }
   precondition(Pack.all(in: tmp).count == 3)
+  try verifyStyles(tmp)
   try fm.removeItem(at: tmp.appendingPathComponent("beta/1.png"))
   precondition(Pack.all(in: tmp).count == 2)
   try fm.createSymbolicLink(

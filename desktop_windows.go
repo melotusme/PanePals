@@ -34,7 +34,8 @@ import (
 
 //go:embed .build/sprout/*.png THIRD_PARTY.md
 var assets embed.FS
-var names, titles []string
+var names, titles, packDirs []string
+var builtinFrames play.Cast
 var packsRoot string
 var version string
 var user = syscall.NewLazyDLL("user32.dll")
@@ -255,6 +256,7 @@ var sports = []activity{
 }
 
 type preferences struct {
+	ArtStyle string `json:",omitempty"`
 	Mode     int
 	SnapOff  bool
 	Position play.Position
@@ -965,7 +967,7 @@ func (p *pet) react(at pt) {
 	dx := float64(at.x-p.pos.x)/float64(p.w) - .5
 	dy := .5 - float64(at.y-p.pos.y)/float64(p.h)
 	p.tapLeft = dx < 0
-	p.tap = frames[p.idx].Tap(filepath.Join(packsRoot, names[p.idx]), play.TapChoice(dx, dy, rand.IntN(2)))
+	p.tap = frames[p.idx].Tap(packDirs[p.idx], play.TapChoice(dx, dy, rand.IntN(2)))
 	p.redraw()
 	u("SetTimer", p.hwnd, 1, 40, 0)
 }
@@ -980,7 +982,7 @@ func (p *pet) play(i int) {
 		// Only allocate the extra drawings for a character that actually
 		// jumps. A pack without the full strip keeps its original sequence.
 		if p.jump == nil {
-			p.jump = play.LoadDailyJump(filepath.Join(packsRoot, names[p.idx]))
+			p.jump = play.LoadDailyJump(packDirs[p.idx])
 		}
 		if len(p.jump) == play.DailyJumpFrames {
 			p.seq = nil
@@ -1118,8 +1120,8 @@ func export(orca bool, pair []*pet) error {
 		return err
 	}
 	count := 0
-	for _, id := range names {
-		if _, err := readPackFile(id, "spritesheet.webp"); err != nil {
+	for i, id := range names {
+		if _, err := readDirFile(packDirs[i], "spritesheet.webp"); err != nil {
 			continue
 		}
 		count++
@@ -1131,7 +1133,7 @@ func export(orca bool, pair []*pet) error {
 			return e
 		}
 		for _, file := range []string{"spritesheet.webp", "pet.json"} {
-			data, e := readPackFile(id, file)
+			data, e := readDirFile(packDirs[i], file)
 			if e != nil {
 				return e
 			}
@@ -1377,6 +1379,13 @@ func (p *pet) menu() {
 		add(m, 97, "结束互动", false)
 	}
 	u("AppendMenuW", m, 2048, 0, 0)
+	styles := group(m, "切换画风 · "+play.Styles[max(0, play.StyleIndex(options.ArtStyle))].Label)
+	for i, style := range play.Styles {
+		if _, ok := play.StyleDirs(packsRoot, style.Key, names); ok {
+			add(styles, uintptr(artStyleID+i), style.Label, options.ArtStyle == style.Key)
+		}
+	}
+	add(styles, uintptr(artStyleID+len(play.Styles)), "打开画风目录", false)
 	packs := group(m, "角色与形象")
 	for i, o := range pets {
 		if o != p {
@@ -1456,7 +1465,51 @@ func (p *pet) menu() {
 	}
 }
 
+const artStyleID = 5000
+
+func switchStyle(key string) bool {
+	var next play.Cast
+	var dirs []string
+	if key == "" && builtinFrames != nil {
+		next, dirs = builtinFrames, []string{filepath.Join(packsRoot, "sprout")}
+	} else {
+		var err error
+		next, dirs, err = play.StyledCast(packsRoot, key, names)
+		if err != nil {
+			return false
+		}
+	}
+	frames, packDirs, options.ArtStyle = next, dirs, key
+	for _, p := range pets {
+		p.stopTap()
+		p.stopJump()
+		p.jump = nil
+		p.play(0)
+		p.draw(0, false)
+	}
+	return true
+}
+
 func (p *pet) handleMenu(cmd uintptr, actors []*pet) {
+	if cmd == uintptr(artStyleID+len(play.Styles)) {
+		dir := filepath.Join(packsRoot, "..", "Styles")
+		if os.MkdirAll(dir, 0700) != nil || exec.Command(filepath.Join(os.Getenv("WINDIR"), "explorer.exe"), dir).Start() != nil {
+			notice("无法打开画风目录。")
+		}
+		return
+	}
+	if cmd >= artStyleID && cmd < uintptr(artStyleID+len(play.Styles)) {
+		key := play.Styles[cmd-artStyleID].Key
+		if key == options.ArtStyle {
+			return
+		}
+		if !switchStyle(key) {
+			notice("无法载入这套画风，请检查本地形象文件。已保留当前画风。")
+			return
+		}
+		savePlay()
+		return
+	}
 	if cmd >= 1000 && cmd < 1000+play.SceneCount {
 		k := int(cmd) - 1000
 		startGame(actors[:1], k, false)
@@ -1824,6 +1877,9 @@ func main() {
 			options = saved
 		}
 	}
+	if options.ArtStyle != "" && !switchStyle(options.ArtStyle) {
+		options.ArtStyle = ""
+	}
 	schedule()
 	pets = make([]*pet, len(frames))
 	go updateLoop()
@@ -1849,7 +1905,10 @@ func main() {
 }
 
 func readPackFile(id, name string) ([]byte, error) {
-	path := filepath.Join(packsRoot, id, name)
+	return readDirFile(filepath.Join(packsRoot, id), name)
+}
+func readDirFile(dir, name string) ([]byte, error) {
+	path := filepath.Join(dir, name)
 	file, err := os.Lstat(path)
 	if err != nil || !file.Mode().IsRegular() || file.Size() > 16<<20 {
 		return nil, fmt.Errorf("invalid pack")
@@ -1875,6 +1934,7 @@ func loadPacks() {
 	}
 	if len(frames) == 0 {
 		loadFrames("sprout", "芽芽", true)
+		builtinFrames = frames
 	}
 }
 
@@ -1904,6 +1964,7 @@ func loadFrames(id, name string, builtin bool) {
 	if !builtin {
 		set.LoadExtras(filepath.Join(packsRoot, id))
 	}
+	packDirs = append(packDirs, filepath.Join(packsRoot, id))
 	frames = append(frames, set)
 	names = append(names, id)
 	titles = append(titles, name)

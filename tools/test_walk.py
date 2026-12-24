@@ -1,5 +1,6 @@
 """Run the Wayland walk timer without requiring a compositor on the build Mac."""
 import runpy
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -98,3 +99,37 @@ for i in range(10):
     assert run[0]!=last and set(run)==set(desktop["EXITS"])
     last=run[-1]
 print("Wayland departure cadence and seven-action rotation passed")
+
+# Use real pack discovery and exercise a switch while a tall hop is in flight.
+with tempfile.TemporaryDirectory() as folder:
+    root=Path(folder)
+    saved={}
+    with patch.dict(Pet.tick.__globals__,BASE=root,save=Mock(),settings=saved,
+                    PACK_ERRORS=(RuntimeError,ValueError,OSError),jump_drawings=Mock(return_value=[])):
+        def fixture(parent,key):
+            d=parent/key
+            d.mkdir(parents=True)
+            (d/"pet.json").write_text('{"id":"'+key+'","displayName":"Test"}')
+            for i in range(24):
+                (d/f"{i}.png").write_bytes(bytes.fromhex("89504e470d0a1a0a")+bytes(16))
+            return d
+
+        for pet in app.pets:
+            fixture(root/"Packs",pet.key)
+        app.packs=desktop["load"]()
+        app.art_style="original"
+        switch=desktop["Desktop"].switch_style
+        frames=desktop["styled_cast"]
+        assert not frames(app.packs,"../Packs") and not frames(app.packs,[])
+        for style in list(desktop["STYLES"])[1:]:
+            d=fixture(root/"Styles"/style,walker.key)
+            walker.hop_timer=9
+            switch(app,style)
+            assert saved["artStyle"]==style and not walker.hop_timer
+            assert walker.art_dir==d and sleeper.art_dir==root/"Packs"/sleeper.key
+            assert frames(desktop["load"](),saved["artStyle"])[0][3]==d
+            switch(app,"original")
+            assert walker.art_dir==root/"Packs"/walker.key
+            (d/"23.png").unlink()
+            assert not frames(app.packs,style)
+print("Wayland style switching, persistence, registration and incomplete pack rejection passed")

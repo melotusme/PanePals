@@ -57,7 +57,7 @@ GREETINGS = (
 )
 
 def greeting_drawings(pet, key, fallback, mirror):
-    path=BASE/"Packs"/pet.key/f"cel-{key}.png"
+    path=pet.art_dir/f"cel-{key}.png"
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size>8<<20:
             raise ValueError()
@@ -138,7 +138,7 @@ class Departure:
         self.app=first.app
         self.frames=queue.Queue(maxsize=2)
         self.done=threading.Event()
-        paths=[BASE/"Packs"/p.key if (BASE/"Packs"/p.key).is_dir() else BASE/"sprout" for p in pair]
+        paths=[p.art_dir for p in pair]
         try:
             self.process=subprocess.Popen([STAGE,"play",str(kind),*paths],stdout=subprocess.PIPE)
         except OSError:
@@ -288,7 +288,7 @@ def free_spot(pos, peers, screen):
 class Pet:
     def __init__(self, app, i):
         self.index=i
-        self.key,self.name,self.frames = app.packs[i]
+        self.key,self.name,self.frames,self.art_dir = app.packs[i]
         self.app=app
         self.window=w=Gtk.ApplicationWindow(application=app,title=self.name)
         w.set_decorated(False)
@@ -428,7 +428,7 @@ class Pet:
     def react(self,kind,mirror):
         self.action(0)
         self.seq=[]
-        frames=jump_drawings(BASE/"Packs"/self.key,kind,mirror)
+        frames=jump_drawings(self.art_dir,kind,mirror)
         if not frames:
             frames=[self.frames[i] for i in TAPS[kind]]
             if mirror:
@@ -558,6 +558,12 @@ class Pet:
                 save()
             for value,label in (("occasional","偶尔 · 每 4 场，至少间隔 90 秒"),("always","每次"),("never","关闭")):
                 item(("✓ " if settings.get("exitFrequency","occasional")==value else "")+label,lambda v=value:choose_rate(v))
+        target=section("切换画风 · "+STYLES[self.app.art_style])
+        for key,label in STYLES.items():
+            if style_dirs(self.app.packs,key):
+                item(("✓ " if key==self.app.art_style else "")+label,
+                     lambda key=key:self.app.switch_style(key))
+        item("打开画风目录",open_styles)
         target=section("角色与形象")
         for other in self.app.pets:
             if other is not self:
@@ -575,6 +581,28 @@ class Pet:
         self.pop.popup()
 
 class Desktop(Gtk.Application):
+    def switch_style(self,key):
+        if key==self.art_style:
+            return
+        cast=styled_cast(self.packs,key)
+        if not cast:
+            error=Gtk.MessageDialog(transient_for=self.pets[0].window, modal=True,
+                message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.OK,
+                text="无法载入这套画风，请检查本地形象文件。已保留当前画风。")
+            error.connect("response",lambda d,*_:d.destroy())
+            error.present()
+            return
+        if self.meeting:
+            self.meeting.finish()
+        self.packs=cast
+        for pet,(_,_,frames,art_dir) in zip(self.pets,cast):
+            pet.frames,pet.art_dir=frames,art_dir
+            pet.action(0)
+            pet.strip=[]
+            pet.picture.set_from_paintable(frames[0])
+        self.art_style=settings["artStyle"]=key
+        save()
+
     def do_activate(self):
         if hasattr(self,"pets"):
             for pet in self.pets:
@@ -590,6 +618,12 @@ class Desktop(Gtk.Application):
         self.exits=ExitRotation()
         self.turn=0
         self.packs=load()
+        self.art_style=settings.get("artStyle","original")
+        restored=styled_cast(self.packs,self.art_style)
+        if restored:
+            self.packs=restored
+        else:
+            self.art_style="original"
         self.pets=[Pet(self,i) for i in range(len(self.packs))]
         for p in self.pets:
             p.make_room()
@@ -713,6 +747,68 @@ def jump_drawings(folder,tap=None,mirror=False):
         return []
     return drawings
 
+STYLES={"original":"暖彩绘本","clay":"黏土定格","felt":"羊毛毡",
+        "cardboard":"纸板箱","crochet":"钩织玩偶","fabric":"布偶拼布"}
+PACK_ERRORS=(GLib.Error,OSError,KeyError,TypeError,ValueError)
+
+def open_styles():
+    root=BASE/"Styles"
+    root.mkdir(exist_ok=True,mode=0o700)
+    subprocess.Popen(["xdg-open",str(root)])
+
+def read_pack(d):
+    if d.is_symlink() or not d.is_dir() or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}",d.name):
+        raise ValueError()
+    meta=d/"pet.json"
+    if not meta.is_file() or meta.is_symlink() or meta.stat().st_size>65536:
+        raise ValueError()
+    info=json.loads(meta.read_text())
+    name=info["displayName"]
+    if info["id"]!=d.name or not isinstance(name,str) or not 0<len(name)<=40:
+        raise ValueError()
+    images=[]
+    for i in range(24):
+        path=d/f"{i}.png"
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>4<<20:
+            raise ValueError()
+        with path.open("rb") as f:
+            header=f.read(24)
+        if header[:8]!=bytes.fromhex("89504e470d0a1a0a") or max(int.from_bytes(header[p:p+4],"big") for p in (16,20))>1024:
+            raise ValueError()
+        images.append(Gdk.Texture.new_from_filename(str(path)))
+    images.extend(jump_drawings(d))
+    return d.name,name,images,d
+
+def style_dirs(packs,key):
+    if not isinstance(key,str) or key not in STYLES:
+        return None
+    root=BASE/"Styles"
+    folder=root/key
+    if key!="original" and (root.is_symlink() or folder.is_symlink() or not folder.is_dir()):
+        return None
+    dirs=[]
+    found=key=="original"
+    for ident,_,_,_ in packs:
+        variant=folder/ident
+        if key!="original" and variant.exists():
+            if variant.is_symlink() or not variant.is_dir():
+                return None
+            found=True
+            dirs.append(variant)
+        else:
+            base=BASE/"Packs"/ident
+            dirs.append(BASE/"sprout" if ident=="sprout" and not base.exists() else base)
+    return dirs if found else None
+
+def styled_cast(packs,key):
+    dirs=style_dirs(packs,key)
+    if not dirs:
+        return None
+    try:
+        return [pack if pack[3]==d else read_pack(d) for pack,d in zip(packs,dirs)]
+    except PACK_ERRORS:
+        return None
+
 def load():
     packs=[]
     folder=BASE/"Packs"
@@ -720,29 +816,9 @@ def load():
     for d in sorted(folder.iterdir())+[BASE/"sprout"]:
         if d.parent==BASE and packs:
             break
-        if not d.is_dir() or d.is_symlink() or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}",d.name):
-            continue
         try:
-            meta=d/"pet.json"
-            if meta.is_symlink() or meta.stat().st_size>65536:
-                continue
-            info=json.loads(meta.read_text())
-            name=info["displayName"]
-            if info["id"]!=d.name or not isinstance(name,str) or not 0<len(name)<=40:
-                continue
-            images=[]
-            for i in range(24):
-                path=d/f"{i}.png"
-                if path.is_symlink() or not path.is_file() or path.stat().st_size>4<<20:
-                    raise ValueError()
-                with path.open("rb") as f:
-                    header=f.read(24)
-                if header[:8]!=bytes.fromhex("89504e470d0a1a0a") or max(int.from_bytes(header[p:p+4],"big") for p in (16,20))>1024:
-                    raise ValueError()
-                images.append(Gdk.Texture.new_from_filename(str(path)))
-            images.extend(jump_drawings(d))
-            packs.append((d.name,name,images))
-        except (GLib.Error,OSError,KeyError,TypeError,ValueError):
+            packs.append(read_pack(d))
+        except PACK_ERRORS:
             continue
     if not packs:
         raise RuntimeError("No valid companion installed")
