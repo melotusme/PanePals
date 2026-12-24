@@ -490,7 +490,8 @@ class Pet:
         self.mirror_wave=False
         self.seq=sequences[n]
         self.next_event=time.monotonic()+random.uniform(24,50)
-        self.blink=time.monotonic()+random.uniform(2,5)
+        self.blink=time.monotonic()+random.uniform(1.7,3.2)
+        self.smile_until=0
         self.last=-1
         if n==4 and len(self.frames)==24+64:
             self.seq=[]
@@ -512,7 +513,7 @@ class Pet:
         return True
 
     def wave_back(self):
-        if (self.sleeping or self.dragging or self.hop_timer or self.seq or self.last not in (0,1)
+        if (self.sleeping or self.dragging or self.hop_timer or self.seq or self.last not in (0,1,2)
                 or (self.app.meeting and self in self.app.meeting.pair)):
             return
         self.action(0)
@@ -547,9 +548,13 @@ class Pet:
         elif now>self.next_event:
             self.action(random.choice([0,1,2,4,5,6]))
             return True
+        elif now<self.smile_until:
+            pose=2
         elif now>=self.blink:
-            pose=1
-            self.blink=now+random.uniform(3,5)
+            pose=random.choice((1,1,2))
+            if pose==2:
+                self.smile_until=now+.55
+            self.blink=now+random.uniform(1.7,3.2)
         else:
             pose=0
         if group or self.last!=pose or getattr(self,"draw_group",None):

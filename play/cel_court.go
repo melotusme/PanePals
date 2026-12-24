@@ -156,7 +156,7 @@ func (s *Stage) celToss(c *gg.Context, t float64) {
 			angle -= 4 * pi * u * (1 - 2*float64(int(t/tossPeriod)%2))
 		}
 		shade(c, p.x, ground, 15+p.y/20)
-		drawBag(c, p, angle, math.Mod(t, tossPeriod)-release)
+		s.drawBag(c, p, angle, math.Mod(t, tossPeriod)-release)
 	}
 }
 func (s *Stage) passes() int {
@@ -233,7 +233,7 @@ func (s *Stage) celCourt(t float64) *image.RGBA {
 		}
 		p.y -= 4 * peak * u * (1 - u)
 		shade(c, p.x, 520, 13+p.y/24)
-		shuttle(c, s.Kind, p, angle)
+		s.shuttle(c, s.Kind, p, angle)
 	}
 	return im
 }

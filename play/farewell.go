@@ -23,10 +23,18 @@ func (s *Stage) farewell(c *gg.Context, i int, t float64) {
 		c.Translate(travel, 438+18*beat(t, .12, .48, .79)-318*goTime*goTime)
 		c.Rotate(.09*math.Sin(2*pi*goTime) - .35*goTime)
 		fold := ease(t / .42)
-		paperFold(c, "#91BDDC", -157., -46*fold, 175, -36, -46, 62, -54, 7)
-		paperFold(c, "#E7FAFF", -157., -46*fold, 175, -36, -60, 12)
+		if s.props["plane"] != nil {
+			s.unfold(c, "plane", fold)
+		} else {
+			paperFold(c, "#91BDDC", -157., -46*fold, 175, -36, -46, 62, -54, 7)
+			paperFold(c, "#E7FAFF", -157., -46*fold, 175, -36, -60, 12)
+		}
 		n := heldCel(t, planePoses)
 		rider(n, 4, [...]float64{257, 208, 197, 194, 202, 214, 202, 192}[n])
+		if s.props["wing"] != nil {
+			s.unfold(c, "wing", fold)
+			return
+		}
 		paperFold(c, "#B5D6F0", -46, 62, -47, 5, 175, -36)
 		paperFold(c, "#FFFDF2", -139, 25+26*fold, -47, 1, 175, -36, -42, 37)
 		line(c, "#F29D71", 4, -103, 34, 67, -12)
@@ -65,10 +73,13 @@ func (s *Stage) farewell(c *gg.Context, i int, t float64) {
 			}
 		}
 		for _, off := range []float64{-93, -40, 64, 118} {
-			wheel(c, off, 38, x)
+			s.wheel(c, off, 38, x)
 		}
 		n := heldCel(t, trainPoses)
 		rider(n, 1, [...]float64{262, 256, 236, 251, 257, 263, 264, 261}[n])
+		if s.prop(c, "train", -168, -114) {
+			return
+		}
 		carPanel(c, -140, -51, 205, 77, 18, teal)
 		bar(c, foam, 9, -133, -51, 65, -51)
 		carPanel(c, 50, -61, 108, 86, 17, coral)
@@ -90,9 +101,11 @@ func (s *Stage) farewell(c *gg.Context, i int, t float64) {
 		}
 		c.Translate(0, 405+101*disappear)
 		c.Scale(1-disappear, 1-disappear)
-		oval(c, ink, 0, 0, 158, 37)
-		oval(c, "#9277CB", 0, -2, 152, 29)
-		oval(c, "#312B54", 0, -1, 124, 22)
+		if !s.prop(c, "brim", -166, -45) {
+			oval(c, ink, 0, 0, 158, 37)
+			oval(c, "#9277CB", 0, -2, 152, 29)
+			oval(c, "#312B54", 0, -1, 124, 22)
+		}
 		n := heldCel(t, hatPoses)
 		dip := ease((t - 1.15) / .63)
 		c.Push()
@@ -101,13 +114,15 @@ func (s *Stage) farewell(c *gg.Context, i int, t float64) {
 		rider(n, 7+260*dip, [...]float64{256, 255, 252, 239, 220, 214, 211, 204}[n])
 		c.ResetClip() // gg.Pop intentionally keeps clipping masks.
 		c.Pop()
-		carPanel(c, -108, 8, 216, 104, 21, "#5D488F")
-		carPanel(c, -108, 36, 216, 31, 6, coral)
-		star(c, 0, 53, 29, lemon)
-		c.SetHexColor("#AC96EA")
-		c.SetLineWidth(12)
-		c.DrawEllipticalArc(0, -3, 144, 28, 0, pi)
-		c.Stroke()
+		if !s.prop(c, "hat", -166, -37) {
+			carPanel(c, -108, 8, 216, 104, 21, "#5D488F")
+			carPanel(c, -108, 36, 216, 31, 6, coral)
+			star(c, 0, 53, 29, lemon)
+			c.SetHexColor("#AC96EA")
+			c.SetLineWidth(12)
+			c.DrawEllipticalArc(0, -3, 144, 28, 0, pi)
+			c.Stroke()
+		}
 		for j := 0; j < 9; j++ {
 			a := float64(j) * 2.4
 			q := clamp((t - 1.32 - .026*float64(j)) / .77)
@@ -123,6 +138,12 @@ var bubblePoses = []celHold{{0, 0}, {.15, 1}, {.32, 2}, {.51, 3}, {.68, 4}, {.92
 var trainPoses = []celHold{{0, 0}, {.13, 1}, {.28, 2}, {.44, 3}, {.64, 4}, {.78, 5}, {.99, 6}, {1.19, 5}, {1.39, 7}, {1.63, 6}}
 var hatPoses = []celHold{{0, 0}, {.15, 1}, {.32, 2}, {.54, 1}, {.7, 3}, {.86, 4}, {1.05, 5}, {1.21, 6}, {1.38, 7}}
 
+func (s *Stage) unfold(c *gg.Context, name string, fold float64) {
+	c.Push()
+	c.Scale(1, .55+.45*fold)
+	s.prop(c, name, -180, -66)
+	c.Pop()
+}
 func paperFold(c *gg.Context, color string, xy ...float64) {
 	c.MoveTo(xy[0], xy[1])
 	for i := 2; i < len(xy); i += 2 {

@@ -75,12 +75,16 @@ struct Pack {
         names += action.files
       }
       let cels = [
-        "swing", "push", "climb", "steps", "stride", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",
+        "swing", "push", "climb", "steps", "stride", "idle", "slide", "ridewalk", "jump", "sand", "castle", "treasure", "kite",
         "kitehelp",
         "tai-a", "tai-b", "tai-c", "tai-d", "baji", "baji-b", "fly", "scoot", "garden",
         "hide", "peek", "outer", "sleep", "hammock", "throw", "windup", "catch",
         "badminton", "overhead", "feather", "football", "greet", "forehead",
       ]
+      let props = (try fm.contentsOfDirectory(atPath: dir.path)).filter {
+        $0.wholeMatch(of: /cel-prop-[a-z0-9-]{1,40}\.png/) != nil && file(dir, $0, limit: 8 << 20) != nil
+      }
+      names += props
       names += cels.map { "cel-" + $0 + ".png" }.filter { file(dir, $0, limit: 8 << 20) != nil }
       names += [
         "slide.png", "play.png", "scoot.png", "taiji.png", "baji.png", "taiji-a.png", "taiji-b.png",

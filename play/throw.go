@@ -115,13 +115,17 @@ func trajectory(t float64, solo bool, palm func(int, float64, bool) (point, floa
 	}
 	return p, mix(launch, receive, r) + 2*pi*r*(1-2*float64(from))
 }
-func drawBag(c *gg.Context, b point, angle, u float64) {
+func (s *Stage) drawBag(c *gg.Context, b point, angle, u float64) {
 	c.Push()
 	c.Translate(b.x, b.y)
 	// Compress the cloth briefly on contact, then let the hands absorb the catch.
 	impact := beat(u, catchTime-release, catchTime-release+.045, catchTime-release+.16)
 	c.Rotate(angle - .18)
 	c.Scale(1+.14*impact, 1-.2*impact)
+	if s.prop(c, "bag", -30, -30) {
+		c.Pop()
+		return
+	}
 	// Four rounded, pinched corners and a folded gusset.
 	c.MoveTo(-25, -18)
 	c.CubicTo(-23, -26, -8, -18, 19, -22)

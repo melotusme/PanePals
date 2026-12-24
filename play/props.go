@@ -10,13 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
+	"slices"
 
 	"github.com/fogleman/gg"
 	xd "golang.org/x/image/draw"
 )
 
-// All local styles share the base packs' scene layers.
+// The original packs provide fallback scenery for pre-style installations.
 func propDirs() []string {
 	if dir := os.Getenv("PANEPALS_PROP_DIR"); dir != "" {
 		if filepath.IsAbs(dir) && realFolder(dir) {
@@ -48,42 +48,131 @@ func propDirs() []string {
 	return dirs
 }
 
-func propLayer(name string, w, h int) func() *image.RGBA {
-	return sync.OnceValue(func() *image.RGBA {
-		dst := image.NewRGBA(image.Rect(0, 0, w/2, h/2))
-		for _, dir := range propDirs() {
-			file := filepath.Join(dir, "cel-prop-"+name+".png")
-			info, err := os.Lstat(file)
-			if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
-				continue
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				continue
-			}
-			cfg, err := png.DecodeConfig(bytes.NewReader(data))
-			if err != nil || cfg.Width != w || cfg.Height != h {
-				continue
-			}
-			src, err := png.Decode(bytes.NewReader(data))
-			if err != nil {
-				continue
-			}
-			xd.CatmullRom.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
-			break
-		}
-		return dst
-	})
+// These sizes are in stage coordinates. Decode only the current scene at
+// twice this resolution, once per stage, never from the frame loop.
+var propSizes = map[string]image.Point{
+	"mat": {560, 90}, "cord": {12, 424}, "brim": {332, 90},
+	"track": {W, H}, "rail": {W, H}, "swing": {W, H}, "twins": {W, H}, "stand": {W, H},
+	"trampoline": {W, H}, "meadow": {W, H}, "seat": {152, 48}, "cumulus": {360, 160},
+	"beach": {W, 176}, "shore": {W, 176}, "cushion": {464, 94}, "pillow": {168, 72},
+	"sling": {480, 132}, "kite": {180, 188}, "hedge": {384, 186}, "bag": {60, 60},
+	"football": {72, 72}, "feather": {64, 88}, "shuttle": {64, 88},
+	"train": {336, 152}, "wheel": {48, 48}, "deck": {236, 88}, "hat": {332, 164},
+	"plane": {360, 144}, "wing": {360, 144},
 }
 
-var (
-	cumulus    = propLayer("cumulus", 720, 320)
-	board      = propLayer("seat", 304, 96)
-	cushion    = propLayer("cushion", 928, 188)
-	trampoline = propLayer("trampoline", 1728, 1152)
-	beach      = propLayer("beach", 1728, 352)
-	pillow     = propLayer("pillow", 336, 144)
-)
+var sceneProps = [SceneCount][]string{
+	Slide: {"track"}, Swing: {"seat", "swing", "cord"}, Hang: {"seat", "cord"}, PushHang: {"seat", "cord"},
+	SwingStand: {"seat", "stand", "cord"}, PushStand: {"seat", "stand", "cord"}, Bounce: {"trampoline", "mat"},
+	Dig: {"beach", "shore"}, Castle: {"beach", "shore"}, Treasure: {"beach", "shore"},
+	Kite: {"meadow", "kite"}, Hide: {"hedge"}, Garden: {"hedge"},
+	NapTop: {"cushion", "pillow"}, Hammock: {"cushion", "pillow", "sling", "cord"},
+	Fly: {"cumulus"}, StarTop: {"cumulus", "cord"}, Bag: {"bag"}, Football: {"football"},
+	Badminton: {"shuttle"}, Jianzi: {"feather"}, StarTrain: {"train", "wheel"},
+	Scoot: {"deck", "wheel"}, PaperPlane: {"plane"}, MagicHat: {"hat", "brim"},
+}
+
+func readProp(dir, name string, size image.Point) *image.RGBA {
+	file := filepath.Join(dir, "cel-prop-"+name+".png")
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+		return nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 2*size.X || cfg.Height != 2*size.Y {
+		return nil
+	}
+	src, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	dst := image.NewRGBA(image.Rectangle{Max: size})
+	xd.CatmullRom.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
+	for i := 3; i < len(dst.Pix); i += 4 {
+		if dst.Pix[i] >= 32 {
+			return dst
+		}
+	}
+	return nil
+}
+
+func sceneryDirs(active []string) []string {
+	if os.Getenv("PANEPALS_PROP_DIR") != "" {
+		return propDirs()
+	}
+	// A mixed pair may have just one replacement pack. Prefer it even
+	// when the original character was the first to start playing.
+	var dirs []string
+	for _, dir := range active {
+		if realFolder(dir) && filepath.Base(filepath.Dir(filepath.Dir(dir))) == "Styles" {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range append(slices.Clone(active), propDirs()...) {
+		if !slices.Contains(dirs, dir) && realFolder(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+func (s *Stage) loadProps(active []string) {
+	if s.Kind < 0 || s.Kind >= SceneCount {
+		return
+	}
+	names := sceneProps[s.Kind]
+	if s.Kind == Swing && s.alternate {
+		names = []string{"seat", "twins", "cord"}
+	}
+	if s.secondExit != 0 {
+		names = slices.Concat(names, sceneProps[s.secondExit])
+	}
+	if len(names) == 0 {
+		return
+	}
+	s.props = make(map[string]*image.RGBA)
+	dirs := sceneryDirs(active)
+	// Front and back must come from the same drawing, even if a layer
+	// is missing or corrupt. Never mix two sets of occlusion geometry.
+	for _, name := range names {
+		if s.props[name] != nil {
+			continue
+		}
+		pair := ""
+		if name == "track" {
+			pair = "rail"
+		} else if name == "plane" {
+			pair = "wing"
+		}
+		for _, dir := range dirs {
+			layer := readProp(dir, name, propSizes[name])
+			if layer == nil {
+				continue
+			}
+			if pair != "" {
+				front := readProp(dir, pair, propSizes[pair])
+				if front == nil {
+					continue
+				}
+				s.props[pair] = front
+			}
+			s.props[name] = layer
+			break
+		}
+	}
+}
+
+func (s *Stage) prop(c *gg.Context, name string, x, y int) bool {
+	if im := s.props[name]; im != nil {
+		c.DrawImage(im, x, y)
+		return true
+	}
+	return false
+}
 
 // Scan up to the first opaque band under the requested part of the cel.
 // Coordinates are relative to bottom centre. Use the centre of the patch,
@@ -112,11 +201,11 @@ func solePatch(im *image.RGBA, left, right float64) (point, float64) {
 // A low side light on the two shoes moves with their individual soles.
 // A raised foot casts no hard contact shadow. Keep a broad soft penumbra
 // beneath the rider where the two patches meet.
-func cloudRider(c *gg.Context, im *image.RGBA, at point, z, d, load float64) {
+func (s *Stage) cloudRider(c *gg.Context, im *image.RGBA, at point, z, d, load float64) {
 	c.Push()
 	c.Translate(at.x, at.y)
 	c.Scale(1, 1-.07*load)
-	c.DrawImage(cumulus(), -180, -48)
+	s.prop(c, "cumulus", -180, -48)
 	c.Pop()
 	center := celSoleOffset(im)
 	// Keep the full silhouette inside the shared width of a cloud,
@@ -140,6 +229,9 @@ func cloudRider(c *gg.Context, im *image.RGBA, at point, z, d, load float64) {
 }
 
 func paddedSurface(c *gg.Context, im *image.RGBA, x, y, scale, origin float64) {
+	if im == nil {
+		return
+	}
 	c.Push()
 	c.Translate(x, y-origin)
 	c.Scale(scale, 1)
@@ -171,4 +263,23 @@ func tube(c *gg.Context, x, y, a, b, width float64, dark, mid, light uint32) {
 	c.SetLineWidth(width)
 	c.DrawLine(x, y, a, b)
 	c.Stroke()
+}
+
+// Attach each section to its own two moving contacts (pivot, hand, seat).
+func (s *Stage) drawCord(c *gg.Context, a, b point) bool {
+	cord := s.props["cord"]
+	if cord == nil {
+		return false
+	}
+	dx, dy := b.x-a.x, b.y-a.y
+	length := math.Hypot(dx, dy)
+	if length > 0 {
+		c.Push()
+		c.Translate(a.x, a.y)
+		c.Rotate(math.Atan2(-dx, dy))
+		c.Scale(1, length/float64(cord.Rect.Dy()))
+		c.DrawImage(cord, -cord.Rect.Dx()/2, 0)
+		c.Pop()
+	}
+	return true
 }

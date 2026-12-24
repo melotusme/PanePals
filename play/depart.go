@@ -83,7 +83,7 @@ func (s *Stage) depart(im *image.RGBA, c *gg.Context, t float64) {
 			p.paint(im.SubImage(image.Rect(0, 0, W, 497)).(*image.RGBA), f[n])
 			growth := ease((t + .14) / .79)
 			if growth > .001 {
-				hedge(c, u, x, 507+360*ease((t-1.92)/.71), 1.55*growth)
+				s.hedge(c, u, x, 507+360*ease((t-1.92)/.71), 1.55*growth)
 			}
 		}
 	}

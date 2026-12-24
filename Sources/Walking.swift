@@ -150,10 +150,10 @@ extension Pet {
   var neighbours: [CGRect] { walkingPeers.map(\.walkingFrame) }
 
   func waveBack(facing: Int, at now: Double) {
-    // The idle loop alternates a long seated hold with a single blink.
+    // A seated blink or smile can yield immediately to a greeting.
     guard !nap, drag == nil, !gesture.active, !touch.active, dailyMotion == nil,
-      seatedWave == nil, image === frames[0] || image === frames[1],
-      queue.isEmpty || (queue.count == 1 && queue[0].0 == 1)
+      seatedWave == nil, image === frames[0] || image === frames[1] || image === frames[2],
+      queue.isEmpty || (queue.count == 1 && (1...2).contains(queue[0].0))
     else { return }
     seatedWave = SeatedWave(at: now, facing: facing, sprout: packs[index].id == "sprout")
     queue = []

@@ -38,9 +38,10 @@ func TestCelStripIsAtomicAndSceneLocal(t *testing.T) {
 	write("swing")
 	write("stride")
 	write("steps")
+	write("idle")
 	var rider Frames
 	rider.loadExtras(dir, Slide)
-	for _, key := range []string{"steps", "stride"} {
+	for _, key := range []string{"steps", "stride", "idle"} {
 		if rider[celBase(key)+7] == nil || rider[celBase("swing")] != nil {
 			t.Fatalf("slide did not load %s independently", key)
 		}
@@ -48,7 +49,7 @@ func TestCelStripIsAtomicAndSceneLocal(t *testing.T) {
 	var f Frames
 	f.loadExtras(dir, Bag)
 	for n := range 8 {
-		if f[celBase("windup")+n] != nil || f[celBase("swing")+n] != nil || f[celBase("steps")+n] != nil || f[celBase("stride")+n] != nil {
+		if f[celBase("idle")+n] != nil || f[celBase("windup")+n] != nil || f[celBase("swing")+n] != nil || f[celBase("steps")+n] != nil || f[celBase("stride")+n] != nil {
 			t.Fatal("loaded partial or unrelated sheet")
 		}
 		art := f[celBase("catch")+n].(*image.RGBA)
@@ -59,7 +60,7 @@ func TestCelStripIsAtomicAndSceneLocal(t *testing.T) {
 }
 
 func TestEveryStageUsesWholeDrawings(t *testing.T) {
-	seen := map[string]bool{"steps": true, "stride": true} // optional stair sequences
+	seen := map[string]bool{"steps": true, "stride": true, "idle": true} // optional sequences
 	cast := testCast()
 	for k, keys := range sceneSheets {
 		if len(keys) == 0 {

@@ -102,7 +102,7 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 		line(c, ink, 2, reel.x, reel.y, hand.x, hand.y)
 		p.fingers(im, s.Cast[0][n], hand, 15)
 	}
-	drawKite(c, sail, roll, wind)
+	s.drawKite(c, sail, roll, wind)
 	if len(s.Cast) > 1 {
 		height := 515 - helper.foot.y
 		contact(c, point{helper.foot.x, 516}, 55-height*.35, 9, 0, .33-height*.004)
@@ -110,7 +110,7 @@ func (s *Stage) kite(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 
-func drawKite(c *gg.Context, sail point, roll, wind float64) {
+func (s *Stage) drawKite(c *gg.Context, sail point, roll, wind float64) {
 	// The bows travel with their own knot. Wind propagates along the ribbon
 	// with a delay so the tip continues to flutter when the kite turns.
 	tail := sail.add(point{0, 93}.turn(roll))
@@ -135,6 +135,9 @@ func drawKite(c *gg.Context, sail point, roll, wind float64) {
 	defer c.Pop()
 	c.Translate(sail.x, sail.y)
 	c.Rotate(roll)
+	if s.prop(c, "kite", -90, -82) {
+		return
+	}
 	// Four fabric panels stretched over a curved bamboo spar.
 	shape(c, coral, 5, 0, -73, 79, -2, 0, 96, -79, -2)
 	shape(c, "#FFAE69", 2, -79, -2, 0, -73, 0, -10)

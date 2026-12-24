@@ -7,9 +7,6 @@ import (
 	"github.com/fogleman/gg"
 )
 
-var trackLayer = propLayer("track", 1728, 1152)
-var railLayer = propLayer("rail", 1728, 1152)
-
 const climbDuration = 8 * .46
 const slideTurn = 3.85 + (climbDuration - 2.37)
 

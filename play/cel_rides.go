@@ -75,8 +75,8 @@ func (s *Stage) seatedCel(c *gg.Context, i, n int, at, top point, scale, d float
 		if s.Kind != Swing {
 			bar(c, coral, 9, hook-15, top.y, hook+15, top.y)
 		}
-		bar(c, gold, 5, hook, top.y, grip.x, grip.y)
-		bar(c, gold, 5, grip.x, grip.y, at.x+f*53*z, at.y)
+		s.swingCord(c, point{hook, top.y}, grip)
+		s.swingCord(c, grip, point{at.x + f*53*z, at.y})
 		bolt(c, hook, top.y)
 	}
 	drawCel(c, im, x, y, a.height*z, d)
@@ -84,7 +84,13 @@ func (s *Stage) seatedCel(c *gg.Context, i, n int, at, top point, scale, d float
 	grip := point{at.x + d*(a.seatX-a.near.x)*z, at.y + (a.near.y-a.seatY)*z}
 	end := point{at.x - d*53*z, at.y}
 	from := grip.to(end, .14)
-	bar(c, gold, 5, from.x, from.y, end.x, end.y)
+	s.swingCord(c, from, end)
+}
+
+func (s *Stage) swingCord(c *gg.Context, a, b point) {
+	if !s.drawCord(c, a, b) {
+		bar(c, gold, 5, a.x, a.y, b.x, b.y)
+	}
 }
 
 func pushCelAt(turn float64) int {
@@ -148,7 +154,7 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 	} else if pair {
 		amp = .34
 	}
-	if s.Kind == SwingStand || s.Kind == PushStand {
+	if (s.Kind == SwingStand || s.Kind == PushStand) && !s.prop(c, "stand", 0, 0) {
 		for _, x := range []float64{22, W - 22} {
 			tube(c, x, 12, x, H-9, 18, 0x155e69, 0x269595, 0x77dac7)
 			bar(c, foam, 12, x-11, H-9, x+11, H-9)
@@ -164,7 +170,7 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 			phase := 2*pi*t/period - float64(i)*.82
 			angle := .226 * math.Cos(phase)
 			at := pivot.add(point{length * math.Sin(angle), length * math.Cos(angle)})
-			seatBoard(c, at.x, at.y, 58)
+			s.seatBoard(c, at.x, at.y, 58)
 			n := swingDrawingAt(math.Cos(phase), d, -math.Sin(phase))
 			s.seatedCel(c, i, n, at.add(point{0, -1}), pivot, scale*.91, d)
 		}
@@ -177,14 +183,19 @@ func (s *Stage) celSwing(c *gg.Context, t float64) {
 	if pair && !push {
 		half = 175
 	}
-	seatBoard(c, at.x, at.y, half)
+	s.seatBoard(c, at.x, at.y, half)
 	if push && pair {
 		turn := math.Mod(t, period) - period/2
 		n := pushCelAt(turn)
 		im := s.cel(1, "push", n)
 		placement := pushAt(im, n, turn, at.x-half)
-		shade(c, placement.x+placement.z*celSoleOffset(im), 526, 63)
-		drawCel(c, im, placement.x, 525, placement.z*float64(im.Rect.Dy()), 1)
+		foot := point{placement.x + placement.z*celSoleOffset(im), 525}
+		shade(c, foot.x, 526, 63)
+		// The board is away. Return to the push sheet before the catch.
+		height := placement.z * float64(im.Rect.Dy())
+		if n != 0 || !s.standingIdle(c, 1, foot, height, 1, t, false) {
+			drawCel(c, im, placement.x, foot.y, height, 1)
+		}
 	}
 	for i := range s.Cast {
 		if push && i > 0 {
@@ -243,11 +254,19 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 		}
 		sag = max(sag, otherSag)
 	}
-	oval(c, "#203852", 432, 436, 269, 41)
-	oval(c, "#365975", 432, 436+9*sag, 254, 37-3*sag)
-	oval(c, "#51748A", 432, 438+16*sag, 218, 25-4*sag)
-	for _, d := range []float64{-1, 1} {
-		line(c, "#779AB1", 4, 432+d*215, 435, 432, 435+24*sag)
+	if mat := s.props["mat"]; mat != nil {
+		c.Push()
+		c.Translate(432, 436+9*sag)
+		c.Scale(1, 1-.09*sag)
+		c.DrawImage(mat, -280, -45)
+		c.Pop()
+	} else {
+		oval(c, "#203852", 432, 436, 269, 41)
+		oval(c, "#365975", 432, 436+9*sag, 254, 37-3*sag)
+		oval(c, "#51748A", 432, 438+16*sag, 218, 25-4*sag)
+		for _, d := range []float64{-1, 1} {
+			line(c, "#779AB1", 4, 432+d*215, 435, 432, 435+24*sag)
+		}
 	}
 	for i := range s.Cast {
 		d, x := 1.-2*float64(i), 432.
@@ -255,11 +274,18 @@ func (s *Stage) celBounce(c *gg.Context, t float64) {
 			x -= 108 * d
 		}
 		n, rise := n, rise
+		idleTime := t
 		if s.alternate && i == 1 {
 			n, rise = second, otherRise
+			if t >= .61 {
+				idleTime -= .61
+			}
 		}
 		floor := 438 + 18*sag
 		contact(c, point{x, floor}, 70-.2*rise, 10, 0, .4-.0018*rise)
+		if n == 0 && s.standingIdle(c, i, point{x, floor}, 231, d, idleTime, false) {
+			continue
+		}
 		frame := s.cel(i, "jump", n)
 		height := [...]float64{231, 205, 224, 229, 192, 209, 235, 204}[n]
 		// Keep both feet over the same patch of canvas even in asymmetrical drawings.
@@ -448,6 +474,11 @@ const (
 	descentEnd = climbDuration + 2.17
 	runoutTime = .20
 	exitX      = 738.
+	standUpEnd = .8
+	walkBack   = 1.64
+	waitX      = 312.
+	returnX    = 658.
+	turnTime   = .42
 )
 
 // Stay level and behind the lip for the last 23 pixels. The seated
@@ -461,11 +492,15 @@ func slideExit(v float64) point {
 	return point{mix(end.x+23, exitX, q*(2-q)), mix(end.y, 523, q*q)}
 }
 
-func (s *Stage) celSlide(im *image.RGBA, c *gg.Context, t float64) {
-	interval := 4.97
+func (s *Stage) slideInterval() float64 {
 	if s.alternate {
-		interval = 3.28
+		return 3.28
 	}
+	return 4.97
+}
+
+func (s *Stage) celSlide(im *image.RGBA, c *gg.Context, t float64) {
+	interval := s.slideInterval()
 	for i := range s.Cast {
 		u := t - float64(i)*interval
 		switch {
@@ -525,7 +560,7 @@ func (s *Stage) celSlide(im *image.RGBA, c *gg.Context, t float64) {
 					d = 1
 				}
 				contact(c, point{x, floor}, 44, 8, 0, .32)
-				s.slideDrawing(c, i, 0, point{x, floor}, 0, d)
+				s.waitAtSlide(c, i, point{x, floor}, d, t, false)
 			}
 		case u >= descentEnd+runoutTime:
 			v := u - descentEnd
@@ -533,22 +568,70 @@ func (s *Stage) celSlide(im *image.RGBA, c *gg.Context, t float64) {
 				at := slideExit(v)
 				contact(c, point{at.x + 17, 523}, 48, 8, 0, .38*v/.42)
 				s.slideDrawing(c, i, 7, at, 0, 1)
-			} else if v < .8 {
+			} else if v < standUpEnd {
 				contact(c, point{exitX, 523}, 44, 8, 0, .38)
-				n := int((.8 - v) * 7)
+				n := int((standUpEnd - v) * 7)
 				s.slideDrawing(c, i, min(n, 2), point{exitX, 523}, 0, 1)
 			} else if i == 0 && len(s.Cast) == 2 {
-				r := ease((v - .8) / 1.45)
+				r := ease((v - standUpEnd) / walkBack)
 				if r < 1 {
-					s.walkToSlide(c, i, exitX, 437, 524+21*r, r)
+					s.walkToSlide(c, i, exitX, waitX, 524+21*r, r)
 				} else {
-					contact(c, point{437, 545}, 44, 8, 0, .32)
-					s.slideDrawing(c, i, 0, point{437, 545}, 0, 1)
+					contact(c, point{waitX, 545}, 44, 8, 0, .32)
+					s.waitAtSlide(c, i, point{waitX, 545}, 1, v-standUpEnd-walkBack, true)
+				}
+			} else if i == 1 {
+				// Take two steps clear of the runout and face the partner.
+				age := v - standUpEnd
+				if age < turnTime {
+					r := ease(age / turnTime)
+					s.walkToSlide(c, i, exitX, returnX, 523+17*r, r)
+				} else {
+					at := point{returnX, 540}
+					contact(c, at, 44, 8, 0, .32)
+					s.waitAtSlide(c, i, at, -1, age-turnTime, false)
 				}
 			} else {
 				contact(c, point{exitX, 523}, 44, 8, 0, .32)
-				s.slideDrawing(c, i, 0, point{exitX, 523}, 0, 1)
+				s.waitAtSlide(c, i, point{exitX, 523}, 1, v-standUpEnd, false)
 			}
 		}
+	}
+}
+
+// Times are relative to the instant this rider begins waiting. A blink
+// lasts four ticks. The rider watching the landing adds two quick claps.
+var catchBreath = []celHold{
+	{0, 0}, {.23, 1}, {.46, 2}, {.59, 1}, {.79, 0}, {1.08, 3}, {1.52, 0},
+	{1.91, 4}, {2.29, 1}, {2.60, 0}, {3.07, 3}, {3.45, 1}, {3.67, 2}, {3.8, 1}, {4.02, 0},
+}
+var cheer = []celHold{
+	{0, 0}, {.24, 4}, {.56, 3}, {.93, 5}, {1.13, 7}, {1.30, 6}, {1.43, 7},
+	{1.62, 6}, {1.76, 7}, {1.94, 5}, {2.22, 0}, {2.55, 3}, {3.01, 1}, {3.27, 2},
+	{3.40, 1}, {3.64, 4}, {3.96, 0}, {4.27, 3},
+}
+
+func (s *Stage) standingIdle(c *gg.Context, i int, foot point, height, d, elapsed float64, watching bool) bool {
+	if s.Cast[i][celBase("idle")] == nil {
+		return false
+	}
+	holds := catchBreath
+	if watching {
+		holds = cheer
+	}
+	n := heldCel(math.Mod(elapsed, 4.65), holds)
+	frame := s.cel(i, "idle", n)
+	if frame == nil {
+		return false
+	}
+	// The trimmed box changes with both the ponytail and the applause.
+	// Align the shoes, preserving the drawn height of the knee bend.
+	h := height * [...]float64{1, .986, .955, 1.012, .951, 1, 1.005, 1}[n]
+	drawStandingCel(c, frame, foot, h/float64(frame.Rect.Dy()), d)
+	return true
+}
+func (s *Stage) waitAtSlide(c *gg.Context, i int, foot point, d, elapsed float64, watching bool) {
+	if !s.standingIdle(c, i, foot, 200, d, elapsed, watching) {
+		s.slideDrawing(c, i, 0, foot, 0, d)
 	}
 }

@@ -24,11 +24,11 @@ func flightTime(t float64) float64 {
 	return min(t, .45) + .38*v + .2*v*v + .99*burst*burst
 }
 
-func NewDuoExit(first, second int, cast Cast) *Stage {
+func NewDuoExit(first, second int, cast Cast, dirs ...string) *Stage {
 	if len(cast) != 2 || !IsExit(first) || !IsExit(second) || first == second {
-		return New(first, cast)
+		return New(first, cast, dirs...)
 	}
-	return newStage(first, second, cast)
+	return newStage(first, second, cast, dirs)
 }
 
 func (s *Stage) actorKind(i int) int {
@@ -66,7 +66,7 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 			n := heldCel(u, flightHolds)
 			frame := s.cel(i, "fly", n)
 			z := 269. * [...]float64{1, .97, .9, .98, .99, 1, 1, 1}[n] / float64(frame.Rect.Dy())
-			cloudRider(c, frame, top, z, d, beat(flight, .06, .42, .76))
+			s.cloudRider(c, frame, top, z, d, beat(flight, .06, .42, .76))
 			lift := ease((flight - .45) / 1.89)
 			for j := 0; j < 6; j++ {
 				v := float64(j)
@@ -94,7 +94,7 @@ func (s *Stage) celDepart(_ *image.RGBA, c *gg.Context, t float64) {
 			}
 			growth := .76*ease((t+.14)/.84) + .52*ease((u-1.38)/.48)
 			if growth > .001 {
-				hedge(c, u, x, 507+360*ease((t-1.92)/.71), growth)
+				s.hedge(c, u, x, 507+360*ease((t-1.92)/.71), growth)
 			}
 		case Scoot:
 			if i == 0 && s.secondExit != 0 {
@@ -157,13 +157,17 @@ func (s *Stage) celScooter(c *gg.Context, i int, t, x float64) {
 	hub := y - 16
 	contact(c, point{x + 14, hub + 20}, 126, 11, 0, .37)
 	for _, off := range []float64{-66, 105} {
-		wheel(c, x+off, hub, distance)
+		s.wheel(c, x+off, hub, distance)
 	}
-	bar(c, col, 9, x-66, hub, x-46, y+1)
-	bar(c, col, 8, x-46, y+1, x+83, y+1)
-	line(c, shine, 3, x-44, y, x+80, y)
-	bar(c, col, 9, x+82, y+1, x+105, hub)
-	bar(c, col, 9, x+105, hub, x+90, y-49)
+	if deck := s.props["deck"]; deck != nil {
+		c.DrawImage(deck, int(x)-118, int(y)-62)
+	} else {
+		bar(c, col, 9, x-66, hub, x-46, y+1)
+		bar(c, col, 8, x-46, y+1, x+83, y+1)
+		line(c, shine, 3, x-44, y, x+80, y)
+		bar(c, col, 9, x+82, y+1, x+105, hub)
+		bar(c, col, 9, x+105, hub, x+90, y-49)
+	}
 
 	grip := point{x + 61, sole - z*gripAboveSole(frame) + 4}
 	bar(c, "#A5C6C5", 7, x+90, y-49, grip.x, grip.y)

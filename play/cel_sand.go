@@ -426,7 +426,7 @@ func (s *Stage) celKite(c *gg.Context, t float64) {
 	// Run the thread from the reel to the near edge of the fist.
 	stop := fist.add(reel.sub(fist).limit(13))
 	line(c, ink, 2, reel.x, reel.y, stop.x, stop.y)
-	drawKite(c, sail, roll, wind)
+	s.drawKite(c, sail, roll, wind)
 	if len(s.Cast) == 2 {
 		contact(c, point{536, 516}, 54, 9, 0, .26)
 		partner.paint(c)

@@ -156,11 +156,16 @@ func racket(c *gg.Context, hand, tip point) {
 		line(c, "#85B8BE", 1.25, 110-37*w, 26*v, 110+37*w, 26*v)
 	}
 }
-func shuttle(c *gg.Context, k int, p point, a float64) {
+func (s *Stage) shuttle(c *gg.Context, k int, p point, a float64) {
 	c.Push()
 	defer c.Pop()
 	c.Translate(p.x, p.y)
 	c.Rotate(a)
+	if k == Football && s.prop(c, "football", -36, -36) ||
+		k == Jianzi && s.prop(c, "feather", -32, -72) ||
+		k == Badminton && s.prop(c, "shuttle", -32, -56) {
+		return
+	}
 	if k == Football {
 		dot(c, "#31475D", 0, 0, 33)
 		dot(c, "#B7CCD4", 0, 0, 30.5)

@@ -63,6 +63,7 @@ type Stage struct {
 	Cast        Cast
 	Kind, width int
 	back, front *image.RGBA
+	props       map[string]*image.RGBA
 }
 
 const (
@@ -130,19 +131,22 @@ func shade(c *gg.Context, x, y, w float64) {
 	c.DrawEllipse(x, y, w, 14)
 	c.Fill()
 }
-func New(kind int, cast Cast) *Stage {
-	return newStage(kind, 0, cast)
+
+// New accepts the active pack directories in cast order for local scenery.
+func New(kind int, cast Cast, dirs ...string) *Stage {
+	return newStage(kind, 0, cast, dirs)
 }
 
-func newStage(kind, secondExit int, cast Cast) *Stage {
+func newStage(kind, secondExit int, cast Cast, dirs []string) *Stage {
 	base := BaseScene(kind)
 	s := &Stage{alternate: base != kind && len(cast) == 2, Cast: cast, Kind: base, secondExit: secondExit}
 	kind = base
 	if !s.hasCels() {
 		s.completeCels()
 	}
-	if kind == Slide {
-		s.back, s.front = trackLayer(), railLayer()
+	s.loadProps(dirs)
+	if kind == Slide && s.props["track"] != nil {
+		s.back, s.front = s.props["track"], s.props["rail"]
 		return s
 	}
 	s.back = image.NewRGBA(image.Rect(0, 0, W, H))
@@ -155,6 +159,13 @@ func newStage(kind, secondExit int, cast Cast) *Stage {
 	switch kind {
 	case Swing:
 		shade(c, 443, 529, 379)
+		name := "swing"
+		if s.alternate {
+			name = "twins"
+		}
+		if s.prop(c, name, 0, 0) {
+			break
+		}
 		left, right := 157., 726.
 		if s.alternate {
 			left, right = 88, 776
@@ -186,13 +197,17 @@ func newStage(kind, secondExit int, cast Cast) *Stage {
 		grass(f, 747, 523)
 	case Bounce:
 		shade(c, 432, 538, 326)
-		c.DrawImage(trampoline(), 0, 0)
+		if s.prop(c, "trampoline", 0, 0) {
+			break
+		}
 		grass(f, 110, 527)
 		grass(f, 733, 527)
 	case Dig, Castle, Treasure:
-		sandbox(c, f)
+		s.sandbox(c, f)
 	case Kite:
-		meadow(c)
+		if !s.prop(c, "meadow", 0, 0) {
+			meadow(c)
+		}
 	}
 	return s
 }
@@ -209,10 +224,8 @@ func (s *Stage) Duration() float64 {
 	case Baji:
 		return 6.4
 	case Slide:
-		if s.alternate {
-			return 3.28 + climbDuration + 3.35
-		}
-		return float64(len(s.Cast))*slideTurn + 2.10
+		// Let even the last rider finish standing and react before the fade.
+		return float64(len(s.Cast)-1)*s.slideInterval() + descentEnd + standUpEnd + 1.85
 	case Dig, Castle, Treasure:
 		return 8.5
 	case Scoot:

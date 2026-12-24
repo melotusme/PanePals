@@ -6,15 +6,18 @@ import (
 	"github.com/fogleman/gg"
 )
 
-func sandbox(c, f *gg.Context) {
+func (s *Stage) sandbox(c, f *gg.Context) {
 	shade(c, 432, 520, 363)
-	c.DrawImage(beach(), 0, 475-84)
+	s.prop(c, "beach", 0, 475-84)
 	for j := 0; j < 135; j++ {
 		a := float64(j) * 2.4
 		r := math.Sqrt((float64(j) + 1) / 135)
 		x := 432 + 379*r*math.Cos(a)
 		y := 477 + 57*r*math.Sin(a)
 		oval(c, []string{milk, "#EEAE60", "#F2C67E"}[j%3], x, y, 2.6, 1.8)
+	}
+	if s.prop(f, "shore", 0, 475-84) {
+		return
 	}
 	// Ridged shells and a pail on the near side of the beach.
 	f.Push()

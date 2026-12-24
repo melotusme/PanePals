@@ -33,7 +33,7 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 			bolt(c, pivot+off, 61)
 		}
 	}
-	seatBoard(c, x, y, 63)
+	s.seatBoard(c, x, y, 63)
 	n := 0
 	if math.Cos(q) > .54 {
 		n = 2
@@ -48,8 +48,8 @@ func (s *Stage) swing(im *image.RGBA, c *gg.Context, t float64) {
 	}
 }
 
-func seatBoard(c *gg.Context, x, y, half float64) {
-	paddedSurface(c, board(), x, y, (half+7)/68, 20)
+func (s *Stage) seatBoard(c *gg.Context, x, y, half float64) {
+	paddedSurface(c, s.props["seat"], x, y, (half+7)/68, 20)
 	contact(c, point{x, y}, half*.78, 6, 0, .43)
 }
 

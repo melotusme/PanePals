@@ -124,12 +124,14 @@ func (s *Stage) starRim(c *gg.Context, t float64) {
 			x := anchor + 23*math.Sin(2*pi*u/120)
 			y := 412 + 14*math.Cos(4*pi*u/120) + 10*beat(u, 58, 65, 78)
 			for _, off := range []float64{-144, 144} {
-				tube(c, anchor+off, 7, x+off, y+34, 7, 0x995326, 0xffb644, 0xffea9b)
+				if !s.drawCord(c, point{anchor + off, 7}, point{x + off, y + 34}) {
+					tube(c, anchor+off, 7, x+off, y+34, 7, 0x995326, 0xffb644, 0xffea9b)
+				}
 				bolt(c, anchor+off, 8)
 			}
 			im := s.cel(i, pose.key, pose.cell)
 			zoom := min(pose.height/float64(im.Rect.Dy()), 304./float64(im.Rect.Dx()))
-			cloudRider(c, im, point{x, y}, zoom, 1, beat(u, 58, 65, 78))
+			s.cloudRider(c, im, point{x, y}, zoom, 1, beat(u, 58, 65, 78))
 			arc := ease((u - 11) / 32)
 			// Target the reaching drawing, not the changing width of
 			// the anticipation poses or a fixed distance from the body.

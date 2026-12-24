@@ -73,9 +73,9 @@ func main() {
 	}
 	var stage *play.Stage
 	if second != 0 {
-		stage = play.NewDuoExit(n, second, cast)
+		stage = play.NewDuoExit(n, second, cast, a[2:]...)
 	} else {
-		stage = play.New(n, cast)
+		stage = play.New(n, cast, a[2:]...)
 	}
 	var source int
 	var seconds float64

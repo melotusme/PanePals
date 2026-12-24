@@ -268,7 +268,8 @@ final class Pet: NSImageView {
           ([0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])).randomElement()!)
         return
       }
-      queue = [(0, Double.random(in: 2.5...5)), (1, 0.13)]
+      let smile = Int.random(in: 0..<3) == 0
+      queue = [(0, Double.random(in: 1.7...3.2)), smile ? (2, 0.55) : (1, 0.13)]
     } else if playingDaily {
       showPoseSize(.daily)
     }

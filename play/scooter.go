@@ -37,7 +37,15 @@ func stroke(t float64) (frame int, distance float64) {
 	return 11, distance
 }
 
-func wheel(c *gg.Context, x, y, travel float64) {
+func (s *Stage) wheel(c *gg.Context, x, y, travel float64) {
+	if rim := s.props["wheel"]; rim != nil {
+		c.Push()
+		c.Translate(x, y)
+		c.Rotate(travel / 20)
+		c.DrawImage(rim, -24, -24)
+		c.Pop()
+		return
+	}
 	dot(c, "#433444", x, y, 20)
 	dot(c, "#706374", x, y-1, 16)
 	dot(c, milk, x, y, 13)
@@ -83,7 +91,7 @@ func (s *Stage) ride(im *image.RGBA, c *gg.Context, f Frames, i int, t, x float6
 	}
 	contact(c, point{x + 14, y + roadOffset}, 126, 11, 0, .37)
 	for _, off := range []float64{-66, 83} {
-		wheel(c, x+off, y+roadOffset-20, distance)
+		s.wheel(c, x+off, y+roadOffset-20, distance)
 	}
 	bar(c, col, 10, x-66, y+roadOffset-20, x-46, y+3)
 	bar(c, col, 10, x-46, y+3, x+68, y+3)

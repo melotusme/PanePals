@@ -31,11 +31,14 @@ func bloom(c *gg.Context, x, y, r, a float64, col string) {
 	dot(c, "#D67C39", x, y, .47*r)
 	dot(c, lemon, x-1, y-1, .38*r)
 }
-func hedge(c *gg.Context, t, center, base, rise float64) {
+func (s *Stage) hedge(c *gg.Context, t, center, base, rise float64) {
 	c.Push()
 	defer c.Pop()
 	c.Translate(center, base)
 	c.Scale(1, rise)
+	if s.prop(c, "hedge", -192, -164) {
+		return
+	}
 	oval(c, "#388872", 0, -34, 177, 44)
 	for j := -5; j <= 5; j++ {
 		u := float64(j)
@@ -97,7 +100,7 @@ func (s *Stage) hide(im *image.RGBA, c *gg.Context, t float64) {
 		// cell here used to change the height of the head in one frame.
 		// Clip the crouched body behind its own flower bed.
 		p.paint(im.SubImage(image.Rect(0, 0, W, 506)).(*image.RGBA), f[n])
-		hedge(c, t+float64(i), base, 514, 1+.14*duck)
+		s.hedge(c, t+float64(i), base, 514, 1+.14*duck)
 	}
 	butterfly(c, t, x, y)
 }
@@ -261,7 +264,7 @@ func (s *Stage) hanging(im *image.RGBA, c *gg.Context, t float64) {
 			}
 		}
 	}
-	seatBoard(c, x, y, width)
+	s.seatBoard(c, x, y, width)
 	for i, f := range s.Cast {
 		d := 1. - 2*float64(i)
 		off := 0.

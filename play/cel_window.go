@@ -31,7 +31,7 @@ func (s *Stage) celHide(im *image.RGBA, c *gg.Context, t float64) {
 		duck := ease((u-.68)/.66) - ease((u-2.76)/.43) + .62*beat(u, 3.52, 3.86, 4.39)
 		art := s.cel(i, "hide", heldCel(u, hidingCels))
 		drawCel(bed, art, x, 466+309*duck, 288, d)
-		hedge(c, t+float64(i), x, 514, 1+.14*duck)
+		s.hedge(c, t+float64(i), x, 514, 1+.14*duck)
 	}
 	butterfly(c, t, 432+238*math.Sin(t*4*pi/8), 92+32*math.Sin(t*6*pi/8))
 }
@@ -113,17 +113,21 @@ func (s *Stage) celSleep(c *gg.Context, t float64) {
 			x += dx
 			y += dy
 			for _, offset := range []float64{-half, half} {
-				tube(c, anchor+offset, 6, x+offset, y-75, 7, 0x995326, 0xffb644, 0xffea9b)
+				if !s.drawCord(c, point{anchor + offset, 6}, point{x + offset, y - 75}) {
+					tube(c, anchor+offset, 6, x+offset, y-75, 7, 0x995326, 0xffb644, 0xffea9b)
+				}
 				bolt(c, anchor+offset, 8)
 				tube(c, x+offset, y-75, x+offset*.78, y-6, 11, 0x155e69, 0x269595, 0x77dac7)
 			}
 		}
-		paddedSurface(c, cushion(), x, y, half/225, 47)
+		paddedSurface(c, s.props["cushion"], x, y, half/225, 47)
 		contact(c, point{x, y + 3}, half*.82, 13, 0, .36)
-		paddedSurface(c, pillow(), x-d*half*.48, y-18, half*.46/80, 38)
+		paddedSurface(c, s.props["pillow"], x-d*half*.48, y-18, half*.46/80, 38)
 		h := min(353., half*1.84*float64(art.Rect.Dy())/float64(art.Rect.Dx()))
 		drawCel(c, art, x, y+4, h, d)
-		if hung {
+		if hung && s.props["sling"] != nil {
+			paddedSurface(c, s.props["sling"], x, y, half/224, 86)
+		} else if hung {
 			c.MoveTo(x-half, y-75)
 			c.QuadraticTo(x, y+64, x+half, y-75)
 			c.QuadraticTo(x, y+137, x-half, y-75)

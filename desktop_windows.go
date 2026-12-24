@@ -867,16 +867,18 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 	p := actors[0]
 	a := monitor(p.hwnd).Work
 	cast := play.Cast{frames[p.idx]}
+	dirs := []string{packDirs[p.idx]}
 	if len(actors) == 2 {
 		other := actors[1]
 		cast = append(cast, frames[other.idx])
+		dirs = append(dirs, packDirs[other.idx])
 		u("ShowWindow", other.hwnd, 0)
 	}
 	var scene *play.Stage
 	if play.IsExit(kind) && len(actors) == 2 && len(secondExit) == 1 {
-		scene = play.NewDuoExit(kind, secondExit[0], cast)
+		scene = play.NewDuoExit(kind, secondExit[0], cast, dirs...)
 	} else {
-		scene = play.New(kind, cast)
+		scene = play.New(kind, cast, dirs...)
 	}
 	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: scene, start: time.Now(), bounds: a.box()}
 	current.sizeFree(petBox(p.pos, pt{p.w, p.h}))
@@ -1017,7 +1019,7 @@ func (p *pet) play(i int) {
 	}
 }
 func (p *pet) waveBack(facing int) {
-	if p.nap || p.step != 0 || p.jumpFrame != 0 || len(p.tap) != 0 || len(p.seq) != 0 || p.last > 1 ||
+	if p.nap || p.step != 0 || p.jumpFrame != 0 || len(p.tap) != 0 || len(p.seq) != 0 || p.last > 2 ||
 		(current != nil && slices.Contains(current.actors, p)) {
 		return
 	}
@@ -1103,9 +1105,13 @@ func (p *pet) tick() {
 			return
 		}
 	}
-	if p.wait%26 == 0 {
+	// The seated timer ticks every 140 ms. Stagger the actors' expressions.
+	switch (p.wait + 7*p.idx) % 53 {
+	case 14, 49:
 		p.draw(1, false)
-	} else if p.wait%26 == 1 {
+	case 30:
+		p.draw(2, false)
+	case 15, 34, 50:
 		p.draw(0, false)
 	}
 	if p.wait == 220 && options.Mode > 1 {
@@ -1905,7 +1911,7 @@ func main() {
 		}
 		cast := play.Cast(frames[:min(len(frames), 2)])
 		for i := 0; i < play.SceneCount; i++ {
-			st := play.New(i, cast)
+			st := play.New(i, cast, packDirs[:len(cast)]...)
 			for _, t := range []float64{0, 1.07, 2.5, st.Duration() - .1} {
 				if st.Frame(t).Bounds().Dx() != play.W {
 					os.Exit(1)
