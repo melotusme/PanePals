@@ -2,59 +2,87 @@ package play
 
 import (
 	"bytes"
-	_ "embed"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/fogleman/gg"
 	xd "golang.org/x/image/draw"
 )
 
-// The prop renders share the slide camera. Decode only the ones on stage,
-// and keep cached pixels immutable across players and frames.
-//
-//go:embed cumulus.png
-var cumulusPNG []byte
-
-//go:embed seat.png
-var seatPNG []byte
-
-//go:embed cushion.png
-var cushionPNG []byte
-
-//go:embed trampoline.png
-var trampolinePNG []byte
-
-//go:embed beach.png
-var beachPNG []byte
-
-//go:embed pillow.png
-var pillowPNG []byte
-
-func propLayer(data []byte) func() *image.RGBA {
-	return sync.OnceValue(func() *image.RGBA {
-		src, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			panic(err)
+// All local styles share the base packs' scene layers.
+func propDirs() []string {
+	if dir := os.Getenv("PANEPALS_PROP_DIR"); dir != "" {
+		if filepath.IsAbs(dir) && realFolder(dir) {
+			return []string{dir}
 		}
-		size := src.Bounds().Size().Div(2)
-		dst := image.NewRGBA(image.Rectangle{Max: size})
-		xd.BiLinear.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	root := filepath.Join(home, ".local", "share", "panepals", "Packs")
+	switch runtime.GOOS {
+	case "darwin":
+		root = filepath.Join(home, "Library", "Application Support", "PanePals", "Packs")
+	case "windows":
+		root = filepath.Join(os.Getenv("LOCALAPPDATA"), "PanePals", "Packs")
+	}
+	if !filepath.IsAbs(root) || !realFolder(root) {
+		return nil
+	}
+	entries, _ := os.ReadDir(root)
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(root, entry.Name()))
+		}
+	}
+	return dirs
+}
+
+func propLayer(name string, w, h int) func() *image.RGBA {
+	return sync.OnceValue(func() *image.RGBA {
+		dst := image.NewRGBA(image.Rect(0, 0, w/2, h/2))
+		for _, dir := range propDirs() {
+			file := filepath.Join(dir, "cel-prop-"+name+".png")
+			info, err := os.Lstat(file)
+			if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+				continue
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			cfg, err := png.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Width != w || cfg.Height != h {
+				continue
+			}
+			src, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				continue
+			}
+			xd.CatmullRom.Scale(dst, dst.Rect, src, src.Bounds(), draw.Src, nil)
+			break
+		}
 		return dst
 	})
 }
 
 var (
-	cumulus    = propLayer(cumulusPNG)
-	board      = propLayer(seatPNG)
-	cushion    = propLayer(cushionPNG)
-	trampoline = propLayer(trampolinePNG)
-	beach      = propLayer(beachPNG)
-	pillow     = propLayer(pillowPNG)
+	cumulus    = propLayer("cumulus", 720, 320)
+	board      = propLayer("seat", 304, 96)
+	cushion    = propLayer("cushion", 928, 188)
+	trampoline = propLayer("trampoline", 1728, 1152)
+	beach      = propLayer("beach", 1728, 352)
+	pillow     = propLayer("pillow", 336, 144)
 )
 
 // Scan up to the first opaque band under the requested part of the cel.

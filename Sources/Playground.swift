@@ -1,10 +1,31 @@
 import Cocoa
 
+// Match play.StageHeight. Convert the pixel budget to points exactly once.
+// The default greeting silhouette occupies 418/576 of the stage, while the
+// standing pose occupies 363/416 of its window.
+enum StageSizing {
+  static func limit(styled: Bool, scale: CGFloat, greeting: Bool = false) -> CGFloat {
+    (styled ? (greeting ? 384 : 304) : 576) / max(1, scale)
+  }
+
+  static func height(_ base: Int, pet: CGFloat, work: CGSize, styled: Bool, scale: CGFloat) -> CGFloat {
+    let greeting = base == 25 || base == 26
+    let available = min(work.height - 12, (work.width - 12) / 1.5)
+    let budget = limit(styled: styled, scale: scale, greeting: greeting)
+    let h = min(available, budget, pet * (greeting ? 1.18 : 1.55))
+    return max(2, floor(h / 2) * 2)
+  }
+}
+
 // A single transparent panel keeps both performers on the same animation clock.
 final class Playground: NSImageView {
   let panel = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
     backing: .buffered, defer: false)
+  override func draw(_ dirtyRect: NSRect) {
+    NSGraphicsContext.current?.imageInterpolation = .high
+    super.draw(dirtyRect)
+  }
   private var renderer: Process?
   private var actors = [Pet]()
   var playing: Bool { renderer != nil }
@@ -447,8 +468,10 @@ final class Playground: NSImageView {
     for pet in team { pet.gesture.cancel(pet) }
     let bounds = first.boundsOnScreen
     let old = first.panel.frame
-    let width = min(bounds.width - 12, (bounds.height - 12) * 1.5, max(420, old.height * 3), 1296)
-    let height = width / 1.5
+    let height = StageSizing.height(
+      base, pet: old.height, work: bounds.size, styled: controller.artStyle != .original,
+      scale: first.panel.backingScaleFactor)
+    let width = height * 1.5
     panel.setFrame(
       NSRect(
         x: max(bounds.minX, min(bounds.maxX - width, old.midX - width / 2)),

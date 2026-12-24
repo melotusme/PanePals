@@ -55,14 +55,16 @@ struct Rim {
   }
   static let screen = stars + choices(true)
   static let all = screen + choices(false)
-  func frame(_ host: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat) -> CGRect? {
+  func frame(_ host: CGRect, in work: CGRect, height: CGFloat, fraction: CGFloat,
+             limit: CGFloat = 576) -> CGRect? {
     let clip = host.intersection(work)
     guard !clip.isEmpty, (0...1).contains(fraction) else { return nil }
     if court {
-      let h = min(clip.height, clip.width / 1.5, max(height * 1.7, clip.width / 6))
-      guard h >= 96, clip.width <= h * 6 + 0.01 else { return nil }
+      let h = min(limit, clip.height, clip.width / 1.5, max(height * 1.7, min(320, clip.width / 6)))
+      guard h >= 96 else { return nil }
+      let w = min(clip.width, h * 6)
       return CGRect(
-        x: clip.minX, y: clip.minY + (clip.height - h) * fraction, width: clip.width, height: h)
+        x: clip.midX - w / 2, y: clip.minY + (clip.height - h) * fraction, width: w, height: h)
     }
     let free: CGFloat
     switch side {
@@ -73,7 +75,7 @@ struct Rim {
     }
     let h =
       vertical
-      ? min(height * 1.55, free / 0.75, clip.height) : min(height * 1.55, free, clip.width / 1.5)
+      ? min(limit, height * 1.55, free / 0.75, clip.height) : min(limit, height * 1.55, free, clip.width / 1.5)
     guard h >= 96 else { return nil }
     let w = h * (vertical ? 0.75 : 1.5)
     let x: CGFloat
@@ -183,7 +185,10 @@ struct DockTarget {
       ?? find(pet, rims: Rim.all, drop: point, pin: true)
   }
   func frame(_ window: HostWindow, _ pet: Pet) -> CGRect? {
-    rim.frame(window.rect, in: window.work, height: pet.panel.frame.height, fraction: fraction)
+    let limit = StageSizing.limit(
+      styled: controller.artStyle != .original, scale: pet.panel.backingScaleFactor)
+    return rim.frame(window.rect, in: window.work, height: pet.panel.frame.height,
+                     fraction: fraction, limit: limit)
   }
   // Work-area edges remain available on a bare desktop. A drop in the
   // menu bar or Dock is projected back to the nearest usable pixel.
@@ -707,6 +712,19 @@ final class Director {
 }
 
 func verifyRims() {
+  let wide = CGRect(x: 0, y: 0, width: 5120, height: 1440)
+  for scale: CGFloat in [1, 2] {
+    for pet: CGFloat in [94, 172, 320, 1024] {
+      for base in [25, 26, 0] {
+        let h = StageSizing.height(base, pet: pet, work: wide.size, styled: true, scale: scale)
+        precondition(h * scale <= (base == 0 ? 304 : 384))
+        if base != 0 { precondition(h * 418 / 576 <= pet * 363 / 416) }
+      }
+      let b = Rim.sport(Rim.sports[0]).frame(wide, in: wide, height: pet, fraction: 0.5,
+        limit: StageSizing.limit(styled: true, scale: scale))!
+      precondition(b.height * scale <= 304 && b.midX == wide.midX && b.width <= 6 * b.height)
+    }
+  }
   let work = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
   let host = CGRect(x: -1500, y: 260, width: 960, height: 540)
   let display = HostWindow(id: 0, pid: 0, rect: work, work: work, display: 1)

@@ -1,26 +1,19 @@
 package play
 
 import (
-	_ "embed"
 	"image"
 	"math"
 
 	"github.com/fogleman/gg"
 )
 
-//go:embed track.png
-var trackPNG []byte
-
-//go:embed rail.png
-var railPNG []byte
-
-var trackLayer = propLayer(trackPNG)
-var railLayer = propLayer(railPNG)
+var trackLayer = propLayer("track", 1728, 1152)
+var railLayer = propLayer("rail", 1728, 1152)
 
 const climbDuration = 8 * .46
 const slideTurn = 3.85 + (climbDuration - 2.37)
 
-// Project from the same centimetre coordinates as tools/playground.py.
+// Project from the same centimetre coordinates as the local slide layers.
 // Positive depth goes away from the camera, positive elevation goes up.
 func project(x, depth, z float64) point {
 	return point{x, 288 + .916515139*(242-z) - .4*depth}

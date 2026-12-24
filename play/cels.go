@@ -75,7 +75,7 @@ func cropCel(src image.Image, area image.Rectangle) *image.RGBA {
 
 func scaledCel(cell *image.RGBA, z float64) *image.RGBA {
 	out := image.NewRGBA(image.Rect(0, 0, max(1, int(z*float64(cell.Rect.Dx())+.5)), max(1, int(z*float64(cell.Rect.Dy())+.5))))
-	xd.BiLinear.Scale(out, out.Rect, cell, cell.Rect, draw.Src, nil)
+	xd.CatmullRom.Scale(out, out.Rect, cell, cell.Rect, draw.Src, nil)
 	return out
 }
 

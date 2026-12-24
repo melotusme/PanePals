@@ -8,7 +8,8 @@ var packs = Pack.all(
   in: CommandLine.arguments.contains("--verify-default")
     ? Bundle.main.bundleURL.appendingPathComponent(".empty") : packsRoot)
 if CommandLine.arguments.contains("--verify-default") {
-  precondition(packs.count == 1 && packs[0].id == "sprout")
+  precondition(packs.isEmpty)
+  precondition(fm.isExecutableFile(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Stage").path))
   exit(0)
 }
 if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--verify-feed" {
@@ -45,6 +46,7 @@ final class Pet: NSImageView {
     didSet { if oldValue != light { needsDisplay = true } }
   }
   override func draw(_ dirtyRect: NSRect) {
+    NSGraphicsContext.current?.imageInterpolation = .high
     guard light > 0, let ctx = NSGraphicsContext.current?.cgContext else {
       super.draw(dirtyRect)
       return
@@ -505,7 +507,9 @@ if CommandLine.arguments.contains("--verify") {
   defer { try? fm.removeItem(at: tmp) }
   for id in ["alpha", "beta", "gamma"] {
     let dest = tmp.appendingPathComponent(id)
-    try fm.copyItem(at: Bundle.main.resourceURL!.appendingPathComponent("sprout"), to: dest)
+    try fm.createDirectory(at: dest, withIntermediateDirectories: false)
+    let data = NSBitmapImageRep(cgImage: testMask()).representation(using: .png, properties: [:])!
+    for n in 0..<24 { try data.write(to: dest.appendingPathComponent("\(n).png")) }
     try JSONSerialization.data(withJSONObject: ["id": id, "displayName": id]).write(
       to: dest.appendingPathComponent("pet.json"))
   }

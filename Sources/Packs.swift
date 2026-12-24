@@ -53,9 +53,8 @@ struct Pack {
     let dirs =
       (try? fm.contentsOfDirectory(
         at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
-    let local = dirs.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap(load)
-    if !local.isEmpty { return local }
-    return [load(Bundle.main.resourceURL!.appendingPathComponent("sprout"))!]
+    return dirs.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap(load)
+
   }
   static func copy(_ pack: Pack, to dest: URL, includeFrames: Bool) throws {
     guard let dir = pack.dir else { return }

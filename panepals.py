@@ -618,6 +618,10 @@ class Desktop(Gtk.Application):
         self.exits=ExitRotation()
         self.turn=0
         self.packs=load()
+        if not self.packs:
+            print("请先在本机 Packs 目录安装形象包。")
+            self.quit()
+            return
         self.art_style=settings.get("artStyle","original")
         restored=styled_cast(self.packs,self.art_style)
         if restored:
@@ -820,8 +824,6 @@ def load():
             packs.append(read_pack(d))
         except PACK_ERRORS:
             continue
-    if not packs:
-        raise RuntimeError("No valid companion installed")
     return packs
 
 def fetch(name):

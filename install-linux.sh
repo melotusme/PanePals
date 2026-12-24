@@ -3,8 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 base="$HOME/.local/share/panepals"
 entry="$HOME/.local/share/applications/io.github.melotusme.PanePals.desktop"
-mkdir -p "$base"/{sprout,Packs} "$(dirname "$entry")"
-install -m 644 sprout/{pet.json,{0..23}.png} "$base/sprout/"
+mkdir -p "$base/Packs" "$(dirname "$entry")"
 if [[ $(uname -m) == x86_64 ]]; then
     install -m 755 Stage-linux-x64 "$base/Stage-linux-x64"
 fi
@@ -15,7 +14,6 @@ cat > "$entry" <<EOF
 Type=Application
 Name=PanePals
 Exec=/usr/bin/python3 "$base/panepals.py"
-Icon=$base/sprout/0.png
 Terminal=false
 Categories=Utility;
 StartupNotify=false

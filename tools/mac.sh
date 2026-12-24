@@ -6,17 +6,6 @@ version=$(cat VERSION)
 rm -rf "$app"
 mkdir -p "$app/Contents/"{MacOS,Resources,Helpers} dist
 sed "s/VERSION/$version/g" Sources/Info.plist > "$app/Contents/Info.plist"
-mkdir "$app/Contents/Resources/sprout"
-cp .build/sprout/{pet.json,{0..23}.png} "$app/Contents/Resources/sprout/"
-mkdir -p .build/Pet.iconset
-for s in 16 32 128 256 512; do
-  for scale in 1 2; do
-    suffix=""
-    if [[ $scale == 2 ]]; then suffix=@2x; fi
-    sips -s format png -z $((s*scale)) $((s*scale)) .build/sprout/0.png --out ".build/Pet.iconset/icon_$s"x"$s$suffix.png" >/dev/null
-  done
-done
-iconutil -c icns .build/Pet.iconset -o "$app/Contents/Resources/Pet.icns"
 for arch in arm64 x86_64; do
   target=$arch
   if [[ "$arch" == x86_64 ]]; then target=amd64; fi

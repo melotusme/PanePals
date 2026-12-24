@@ -23,7 +23,6 @@ import (
 	"github.com/melotusme/PanePals/play"
 	xd "golang.org/x/image/draw"
 	"image"
-	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,10 +31,9 @@ import (
 	"unsafe"
 )
 
-//go:embed .build/sprout/*.png THIRD_PARTY.md
+//go:embed THIRD_PARTY.md
 var assets embed.FS
 var names, titles, packDirs []string
-var builtinFrames play.Cast
 var packsRoot string
 var version string
 var user = syscall.NewLazyDLL("user32.dll")
@@ -160,7 +158,11 @@ func (p *pet) paint(im image.Image, pos, size pt, mirror bool) {
 	}
 	prev := g("SelectObject", dc, bm)
 	dest := &image.RGBA{Pix: unsafe.Slice((*byte)(bits), int(width*height*4)), Stride: int(width) * 4, Rect: image.Rect(0, 0, int(width), int(height))}
-	xd.ApproxBiLinear.Scale(dest, dest.Rect, im, im.Bounds(), xd.Src, nil)
+	if dest.Rect.Size() == im.Bounds().Size() {
+		xd.Copy(dest, dest.Rect.Min, im, im.Bounds(), xd.Src, nil)
+	} else {
+		xd.CatmullRom.Scale(dest, dest.Rect, im, im.Bounds(), xd.Src, nil)
+	}
 	if invitation != nil && (p == active || p == invitation.host) && (current == nil || current.actors[0] != p) {
 		play.Highlight(dest, pulseLight())
 	}
@@ -407,7 +409,7 @@ func findDisplay(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 		if drop != nil {
 			f, score = k.ScreenDrop(work, petBox(p.pos, pt{p.w, p.h}), image.Pt(int(drop.x), int(drop.y)), int(max(18, min(96, p.h*16/100))))
 		}
-		if score >= nearest || k.Frame(work, work, int(p.h), f).Empty() {
+		if score >= nearest || k.FrameLimited(work, work, int(p.h), f, dockLimit()).Empty() {
 			continue
 		}
 		best = &target{display: id, activity: k, fraction: f, pinned: pinned, impact: drop != nil}
@@ -438,7 +440,7 @@ func findEdge(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 				}
 				f, delta = k.Drop(rim, petBox, image.Pt(int(drop.x), int(drop.y)))
 			}
-			box := k.Frame(r, work, int(p.h), f)
+			box := k.FrameLimited(r, work, int(p.h), f, dockLimit())
 			if k.Court() && !box.Empty() {
 				box = options.Position.Place(box, r.Intersect(work), false)
 			}
@@ -630,7 +632,7 @@ func (p *pet) pulse() {
 		b = image.Rect(x, y, x+w, y+58)
 	} else if a != nil {
 		host, work, ok := a.geometry()
-		b = a.Frame(host, work, int(p.h), a.fraction)
+		b = a.FrameLimited(host, work, int(p.h), a.fraction, dockLimit())
 		if !ok || b.Empty() {
 			hideHint()
 			return
@@ -718,7 +720,7 @@ func (s *show) follow() bool {
 	if !ok {
 		return false
 	}
-	frame := a.Frame(box, work, int(s.actors[0].h), a.fraction)
+	frame := a.FrameLimited(box, work, int(s.actors[0].h), a.fraction, dockLimit())
 	if frame.Empty() {
 		return false
 	}
@@ -845,6 +847,13 @@ func (p *pet) participants() []*pet {
 func begin(actors []*pet, kind int, edge *target, automated bool) {
 	startShow(actors, kind, edge, automated, false)
 }
+func dockLimit() int {
+	if options.ArtStyle != "" {
+		return 304
+	}
+	return play.H
+}
+
 func startShow(actors []*pet, kind int, edge *target, automated, joining bool, secondExit ...int) {
 	previous := current
 	stopShow()
@@ -854,8 +863,9 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 	}
 	p := actors[0]
 	a := monitor(p.hwnd).Work
-	w := min(max(480, p.h*3), a.r-a.l-12, (a.b-a.t-12)*3/2, 1728)
-	h := w * 2 / 3
+	h := min(int32(play.StageHeight(kind, int(p.h), options.ArtStyle != "")), (a.r-a.l-12)*2/3, a.b-a.t-12)
+	h = max(2, h/2*2)
+	w := h * 3 / 2
 	x := max(a.l, min(a.r-w, p.pos.x+p.w/2-w/2))
 	y := max(a.t, min(a.b-h, p.pos.y+p.h-h))
 	cast := play.Cast{frames[p.idx]}
@@ -1468,16 +1478,9 @@ func (p *pet) menu() {
 const artStyleID = 5000
 
 func switchStyle(key string) bool {
-	var next play.Cast
-	var dirs []string
-	if key == "" && builtinFrames != nil {
-		next, dirs = builtinFrames, []string{filepath.Join(packsRoot, "sprout")}
-	} else {
-		var err error
-		next, dirs, err = play.StyledCast(packsRoot, key, names)
-		if err != nil {
-			return false
-		}
+	next, dirs, err := play.StyledCast(packsRoot, key, names)
+	if err != nil {
+		return false
 	}
 	frames, packDirs, options.ArtStyle = next, dirs, key
 	for _, p := range pets {
@@ -1826,6 +1829,9 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--verify-scenes" {
 		loadPacks()
+		if len(frames) == 0 {
+			os.Exit(2)
+		}
 		cast := play.Cast(frames[:min(len(frames), 2)])
 		for i := 0; i < play.SceneCount; i++ {
 			st := play.New(i, cast)
@@ -1868,6 +1874,10 @@ func main() {
 		return
 	}
 	loadPacks()
+	if len(frames) == 0 {
+		notice("请先在本机 Packs 目录安装形象包，然后重新启动桌宠。")
+		return
+	}
 	if data, err := os.ReadFile(scaleFile()); err == nil {
 		preset, _ = strconv.Atoi(string(data))
 	}
@@ -1930,44 +1940,16 @@ func loadPacks() {
 		if err != nil || json.Unmarshal(b, &info) != nil || info.ID != e.Name() || info.DisplayName == "" || len([]rune(info.DisplayName)) > 40 {
 			continue
 		}
-		loadFrames(info.ID, info.DisplayName, false)
-	}
-	if len(frames) == 0 {
-		loadFrames("sprout", "芽芽", true)
-		builtinFrames = frames
-	}
-}
-
-func loadFrames(id, name string, builtin bool) {
-	var set play.Frames
-	for i := 0; i < 24; i++ {
-		file := fmt.Sprintf("%d.png", i)
-		var b []byte
-		var err error
-		if builtin {
-			b, err = assets.ReadFile(".build/sprout/" + file)
-		} else {
-			b, err = readPackFile(id, file)
-		}
+		dir := filepath.Join(packsRoot, info.ID)
+		set, err := play.Load(dir)
 		if err != nil {
-			return
+			continue
 		}
-		cfg, err := png.DecodeConfig(bytes.NewReader(b))
-		if err != nil || cfg.Width > 1024 || cfg.Height > 1024 {
-			return
-		}
-		set[i], err = png.Decode(bytes.NewReader(b))
-		if err != nil {
-			return
-		}
+		packDirs = append(packDirs, dir)
+		frames = append(frames, set)
+		names = append(names, info.ID)
+		titles = append(titles, info.DisplayName)
 	}
-	if !builtin {
-		set.LoadExtras(filepath.Join(packsRoot, id))
-	}
-	packDirs = append(packDirs, filepath.Join(packsRoot, id))
-	frames = append(frames, set)
-	names = append(names, id)
-	titles = append(titles, name)
 }
 
 const asset = "PanePals-windows-x64.exe"

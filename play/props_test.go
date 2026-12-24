@@ -4,12 +4,56 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func requireProps(t *testing.T) {
+	t.Helper()
+	if os.Getenv("PANEPALS_PROP_DIR") == "" {
+		t.Skip("Set PANEPALS_PROP_DIR to run local artwork integration checks")
+	}
+}
+
+func TestLocalLayer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PANEPALS_PROP_DIR", dir)
+	load := func() uint8 { return propLayer("test", 4, 4)().RGBAAt(1, 1).A }
+	if load() != 0 {
+		t.Fatal("missing layer")
+	}
+	file := filepath.Join(dir, "cel-prop-test.png")
+	if err := os.WriteFile(file, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if load() != 0 {
+		t.Fatal("corrupt layer")
+	}
+	for _, n := range []int{6, 4} {
+		f, err := os.Create(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mask := image.NewRGBA(image.Rect(0, 0, n, n))
+		draw.Draw(mask, mask.Rect, image.White, image.Point{}, draw.Src)
+		if err := png.Encode(f, mask); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if (load() == 255) != (n == 4) {
+			t.Fatal("wrong dimensions accepted or valid mask rejected")
+		}
+	}
+}
 
 // Probe the actual whole-cel playback path. The two soles in this drawing
 // are deliberately six pixels apart vertically, as in a three-quarter view.
 func TestCloudUnderBothShoes(t *testing.T) {
+	requireProps(t)
 	shoe := image.NewRGBA(image.Rect(0, 0, 130, 280))
 	red := color.RGBA{255, 0, 0, 255}
 	for _, r := range []image.Rectangle{image.Rect(0, 247, 40, 280), image.Rect(90, 241, 130, 274)} {
@@ -76,6 +120,7 @@ func TestStairExposureAndRunout(t *testing.T) {
 	if last != 6 || len(seen) != 16 {
 		t.Fatalf("ended on %d with %d poses", last, len(seen))
 	}
+	requireProps(t)
 	for j := 0; j <= stairCount; j++ {
 		p := celStep(j)
 		for _, off := range []float64{-15, 0, 15} {
@@ -98,6 +143,7 @@ func TestStairExposureAndRunout(t *testing.T) {
 }
 
 func TestSlideForegroundAndOptionalDrawings(t *testing.T) {
+	requireProps(t)
 	// The near post at the first step must interrupt a solid test figure.
 	// The foreground walk must remain visible as it crosses the same post.
 	actor := image.NewRGBA(image.Rect(0, 0, 100, 200))

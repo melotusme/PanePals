@@ -81,3 +81,25 @@ func TestSlowForm(t *testing.T) {
 		t.Fatal("ending")
 	}
 }
+
+func TestInteractionResolution(t *testing.T) {
+	for _, pet := range []int{94, 124, 172, 182, 320, 448, 1024} {
+		for _, kind := range []int{HighFive, Forehead, HighFive + alternateCut} {
+			h := StageHeight(kind, pet, true)
+			if h > 384 || h*418*416 > pet*363*576 {
+				t.Fatal("enlarged greeting", pet, h)
+			}
+			if pet < 320 && h*100 < pet*116 {
+				t.Fatal("undersized greeting", pet, h)
+			}
+		}
+		if StageHeight(Bag, pet, true) > 304 || StageHeight(Bag, pet, false) > H {
+			t.Fatal(pet)
+		}
+		work := image.Rect(-5120, 0, 0, 1440)
+		r := (Placement{Bag, Bottom, true}).FrameLimited(work, work, pet, .5, 304)
+		if r.Empty() || r.Dy() > 304 || r.Dx() > 6*r.Dy() || r.Min.X+r.Max.X != -5120 {
+			t.Fatal("wide court", r)
+		}
+	}
+}

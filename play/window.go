@@ -23,18 +23,43 @@ const (
 
 func (p Placement) Court() bool { return Sport(p.Kind) }
 func Sport(k int) bool          { return k == Bag || k >= Badminton && k <= Football }
+
+// StageHeight is measured in backing pixels. On the 576px stage a greeting
+// fills about 418px, compared to 363px in a standing 416px frame. Preserve
+// that apparent height. Wider shots use smaller figures and a lower budget.
+func StageHeight(kind, pet int, styled bool) int {
+	ratio, limit := 155, H
+	if styled {
+		limit = 304
+	}
+	if base := BaseScene(kind); base == HighFive || base == Forehead {
+		ratio = 118
+		if styled {
+			limit = 384
+		}
+	}
+	return min(pet*ratio/100, limit)
+}
+
 func (p Placement) Frame(host, work image.Rectangle, height int, f float64) image.Rectangle {
+	return p.FrameLimited(host, work, height, f, H)
+}
+
+func (p Placement) FrameLimited(host, work image.Rectangle, height int, f float64, limit int) image.Rectangle {
 	r := host.Intersect(work)
 	if r.Empty() || f < 0 || f > 1 {
 		return image.Rectangle{}
 	}
 	if p.Court() {
-		h := min(r.Dy(), r.Dx()*2/3, max(height*17/10, (r.Dx()+5)/6))
-		if h < 96 || r.Dx() > 6*h {
+		h := min(limit, r.Dy(), r.Dx()*2/3, max(height*17/10, min(320, (r.Dx()+5)/6)))
+		if h < 96 {
 			return image.Rectangle{}
 		}
-		return image.Rect(r.Min.X, r.Max.Y-h, r.Max.X, r.Max.Y)
+		width := min(r.Dx(), 6*h)
+		x := r.Min.X + (r.Dx()-width)/2
+		return image.Rect(x, r.Max.Y-h, x+width, r.Max.Y)
 	}
+	height = min(height, limit*100/155)
 	if !p.Inside {
 		k := [4]int{PeekLeft, PeekRight, NapTop, Hang}[p.Side]
 		return DockFrame(k, host, work, height, f)

@@ -1,5 +1,14 @@
 import Cocoa
 
+// A binary alpha mask for hit testing and temporary pack validation.
+func testMask() -> CGImage {
+  let context = CGContext(data: nil, width: 384, height: 416, bitsPerComponent: 8,
+    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  context.fill(CGRect(x: 100, y: 40, width: 184, height: 336))
+  return context.makeImage()!
+}
+
 func verifyTouches() {
   var press = CommandPress(down: false)
   precondition(!press.pressed([]) && press.pressed(.command))
@@ -21,12 +30,12 @@ func verifyTouches() {
     precondition(!press.pressed(.command) && chooser.takeHint(at: now + 0.01) == nil)
     precondition(chooser.takeHint(at: now + 2) == nil && chooser.choice == options[next])
   }
-  let sprout = Pack.load(Bundle.main.resourceURL!.appendingPathComponent("sprout"))!
+  let mask = NSImage(cgImage: testMask(), size: .zero)
   let touch = TouchInteraction()
-  precondition(touch.opaque(CGPoint(x: 192, y: 220), in: sprout.frames[0]))
-  precondition(!touch.opaque(CGPoint(x: 4, y: 4), in: sprout.frames[0]))
-  precondition(!touch.opaque(CGPoint(x: 135, y: 15), in: sprout.frames[0]))
-  precondition(touch.opaque(CGPoint(x: 135, y: 343), in: sprout.frames[0]))
+  precondition(touch.opaque(CGPoint(x: 192, y: 220), in: mask))
+  precondition(!touch.opaque(CGPoint(x: 4, y: 4), in: mask))
+  precondition(!touch.opaque(CGPoint(x: 135, y: 15), in: mask))
+  precondition(touch.opaque(CGPoint(x: 135, y: 343), in: mask))
 
   let probes: [(TouchAction, CGFloat, CGFloat)] = [
     (.head, 192, 56), (.eyes, 162, 154), (.nose, 191, 184), (.cheek, 135, 192),
