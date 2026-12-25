@@ -173,8 +173,7 @@ func rimStance(edgeX, base, height, outward float64, inside bool, reach float64)
 	return pose{foot: point{edgeX + outward*height*mix(-.48, stop, step), base}, height: height, dir: d, tilt: tilt * lean, bend: .16 * math.Sin(pi*step), nod: .045 * lean}
 }
 
-func hammockTravel(t float64) (dx, dy, angle float64) {
-	const length = 485.
+func hammockTravel(t, length float64) (dx, dy, angle float64) {
 	angle = .024 * math.Sin(2*pi*t/4)
 	return length * math.Sin(angle), length * (math.Cos(angle) - 1), angle
 }
@@ -195,7 +194,7 @@ func (s *Stage) sleep(im *image.RGBA, c *gg.Context, t float64) {
 			// Anchor the ends above the loaded centre. The suspended bed
 			// rises very slightly at both limits of its pendulum path.
 			anchor := x
-			dx, dy, angle := hammockTravel(u)
+			dx, dy, angle := hammockTravel(u, 485)
 			x += dx
 			bedY += dy
 			roll = angle

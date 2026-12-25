@@ -97,49 +97,24 @@ var sleepCels = []celHold{
 func (s *Stage) celSleep(c *gg.Context, t float64) {
 	for i := range s.Cast {
 		d := 1. - 2*float64(i)
-		x, half := 432., 226.
-		if len(s.Cast) > 1 {
-			x -= 179 * d
-			half = 166
-		}
 		u := s.partnerClock(t, i, .47, 12)
 		n := heldCel(u, sleepCels)
 		art := s.cel(i, sceneSheets[s.Kind][0], n)
-		y := 530.
-		hung := s.Kind == Hammock
-		if hung {
-			anchor := x
-			dx, dy, _ := hammockTravel(u)
-			x += dx
-			y += dy
-			for _, offset := range []float64{-half, half} {
-				if !s.drawCord(c, point{anchor + offset, 6}, point{x + offset, y - 75}) {
-					tube(c, anchor+offset, 6, x+offset, y-75, 7, 0x995326, 0xffb644, 0xffea9b)
-				}
-				bolt(c, anchor+offset, 8)
-				tube(c, x+offset, y-75, x+offset*.78, y-6, 11, 0x155e69, 0x269595, 0x77dac7)
+		var x, half, top float64
+		if s.Kind == Hammock {
+			x, half, top = s.drawHammock(c, art, i, n, d, u)
+		} else {
+			const y = 530.
+			x, half = 432, 226
+			if len(s.Cast) > 1 {
+				x, half = x-179*d, 166
 			}
-		}
-		paddedSurface(c, s.props["cushion"], x, y, half/225, 47)
-		contact(c, point{x, y + 3}, half*.82, 13, 0, .36)
-		paddedSurface(c, s.props["pillow"], x-d*half*.48, y-18, half*.46/80, 38)
-		h := min(353., half*1.84*float64(art.Rect.Dy())/float64(art.Rect.Dx()))
-		drawCel(c, art, x, y+4, h, d)
-		if hung && s.props["sling"] != nil {
-			paddedSurface(c, s.props["sling"], x, y, half/224, 86)
-		} else if hung {
-			c.MoveTo(x-half, y-75)
-			c.QuadraticTo(x, y+64, x+half, y-75)
-			c.QuadraticTo(x, y+137, x-half, y-75)
-			cloth := gg.NewLinearGradient(x, y-35, x, y+32)
-			cloth.AddColorStop(0, ggColor(0x98e7cd))
-			cloth.AddColorStop(.5, ggColor(0x269595))
-			cloth.AddColorStop(1, ggColor(0x145769))
-			c.SetFillStyle(cloth)
-			c.Fill()
-			for _, off := range []float64{-half, half} {
-				bolt(c, x+off, y-75)
-			}
+			paddedSurface(c, s.props["cushion"], x, y, half/225, 47)
+			contact(c, point{x, y + 3}, half*.82, 13, 0, .36)
+			paddedSurface(c, s.props["pillow"], x-d*half*.48, y-18, half*.46/80, 38)
+			h := min(353., half*1.84*float64(art.Rect.Dy())/float64(art.Rect.Dx()))
+			drawCel(c, art, x, y+4, h, d)
+			top = y - h
 		}
 		if u < 2.13 || u > 10.57 {
 			continue
@@ -147,7 +122,7 @@ func (s *Stage) celSleep(c *gg.Context, t float64) {
 		for j := 0; j < 2; j++ {
 			r := math.Mod(u-2.13+float64(j)*1.5, 3) / 3
 			w := math.Sin(pi*r) * 15 * min(ease((u-2.13)/.5), ease((10.57-u)/.5))
-			a, b := x-d*(half*.46+38*r+9*math.Sin(6*r)), y-h-28-127*r
+			a, b := x-d*(half*.46+38*r+9*math.Sin(6*r)), top-28-127*r
 			if w > 1 {
 				line(c, teal, w*.35, a-w, b-w, a+w, b-w)
 				line(c, teal, w*.35, a+w, b-w, a-w, b+w)

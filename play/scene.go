@@ -60,6 +60,7 @@ type Stage struct {
 	costumes    []wardrobe
 	formArt     []formArt
 	sandBodies  []sandBody
+	sleepers    []hammockSleeper
 	Cast        Cast
 	Kind, width int
 	back, front *image.RGBA
@@ -145,6 +146,9 @@ func newStage(kind, secondExit int, cast Cast, dirs []string) *Stage {
 		s.completeCels()
 	}
 	s.loadProps(dirs)
+	if kind == Hammock {
+		s.fitHammocks()
+	}
 	if kind == Slide && s.props["track"] != nil {
 		s.back, s.front = s.props["track"], s.props["rail"]
 		return s

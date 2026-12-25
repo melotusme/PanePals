@@ -66,7 +66,7 @@ var sceneProps = [SceneCount][]string{
 	SwingStand: {"seat", "stand", "cord"}, PushStand: {"seat", "stand", "cord"}, Bounce: {"trampoline", "mat"},
 	Dig: {"beach", "shore"}, Castle: {"beach", "shore"}, Treasure: {"beach", "shore"},
 	Kite: {"meadow", "kite"}, Hide: {"hedge"}, Garden: {"hedge"},
-	NapTop: {"cushion", "pillow"}, Hammock: {"cushion", "pillow", "sling", "cord"},
+	NapTop: {"cushion", "pillow"}, Hammock: {"pillow", "sling", "cord"},
 	Fly: {"cumulus"}, StarTop: {"cumulus", "cord"}, Bag: {"bag"}, Football: {"football"},
 	Badminton: {"shuttle"}, Jianzi: {"feather"}, StarTrain: {"train", "wheel"},
 	Scoot: {"deck", "wheel"}, PaperPlane: {"plane"}, MagicHat: {"hat", "brim"},
