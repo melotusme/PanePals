@@ -72,6 +72,8 @@ final class PetGesture {
     guide.addItem(withTitle: "按住 ⌥ 移到头、脸、手、肚子或脚上", action: nil, keyEquivalent: "")
     guide.addItem(withTitle: "按住左键预览 · 每按一次 ⌘ 换一个 · 松手播放", action: nil, keyEquivalent: "")
     guide.addItem(withTitle: "拖到搭档身上 · 松手一起玩", action: nil, keyEquivalent: "")
+    guide.addItem(withTitle: "双人运动 · ⇧ 左右拖动调间距", action: nil, keyEquivalent: "")
+    guide.addItem(withTitle: "自动互动 · 按住 ⇧ 再右键标记或隐藏", action: nil, keyEquivalent: "")
     guide.addItem(.separator())
     guide.addItem(withTitle: "单击 · 双击 · 拖动", action: nil, keyEquivalent: "")
     for mode in PetMode.allCases {

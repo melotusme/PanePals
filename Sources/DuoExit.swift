@@ -85,7 +85,11 @@ struct DuoExit {
       case .random: break
       }
     }
-    let kind = Action.allCases[deck.draw(Action.allCases.indices)].rawValue
+    let hidden = Interaction(defaults: defaults).marked(.hidden)
+    guard let index = deck.pick(Action.allCases.indices, allowing: {
+      !hidden.contains(Action.allCases[$0].rawValue)
+    }) else { return nil }
+    let kind = Action.allCases[index].rawValue
     return (kind, kind)
   }
 

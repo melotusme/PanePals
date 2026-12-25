@@ -90,6 +90,7 @@ type pet struct {
 	jump            []*image.RGBA
 	jumpFrame       int // 1-based while playing, zero for the normal pose sequence
 	poseGroup       play.AnimationGroup
+	dailyID         int
 }
 
 var pets []*pet
@@ -270,6 +271,7 @@ type preferences struct {
 	SnapOff        bool
 	Position       play.Position
 	DuoExit        play.DuoExit
+	Interaction    play.Interaction
 }
 
 var options = preferences{Mode: 2}
@@ -302,28 +304,40 @@ func startGame(actors []*pet, k int, auto bool) {
 	begin(actors, k, a, auto)
 }
 
+func visibleEdges(items []activity) []activity {
+	var out []activity
+	for _, a := range items {
+		if !options.Interaction.Hidden[a.Kind] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 func choose(actors []*pet, auto bool) {
+	hidden := options.Interaction.Hidden
 	if options.Mode == 4 || rand.IntN(3) == 0 {
-		if rand.IntN(2) == 0 {
-			if a := findDisplay(actors[0], []activity{screenEdges[rand.IntN(len(screenEdges))]}, nil, false); a != nil {
+		if pool := visibleEdges(screenEdges); len(pool) > 0 && rand.IntN(2) == 0 {
+			if a := findDisplay(actors[0], []activity{pool[rand.IntN(len(pool))]}, nil, false); a != nil {
 				begin(actors, a.Kind, a, auto)
 				return
 			}
 		}
 		pool := append(append([]activity{}, edges...), sports...)
-		first := edgeDeck.Draw(0, len(pool))
-		pool[0], pool[first] = pool[first], pool[0]
-		rand.Shuffle(len(pool)-1, func(i, j int) { pool[i+1], pool[j+1] = pool[j+1], pool[i+1] })
-		if link := findEdge(actors[0], pool, nil, false); link != nil {
-			begin(actors, link.Kind, link, auto)
-			return
+		if first, ok := edgeDeck.Pick(len(pool), func(i int) bool { return !hidden[pool[i].Kind] }); ok {
+			pool[0], pool[first] = pool[first], pool[0]
+			pool = visibleEdges(pool)
+			rand.Shuffle(len(pool)-1, func(i, j int) { pool[i+1], pool[j+1] = pool[j+1], pool[i+1] })
+			if link := findEdge(actors[0], pool, nil, false); link != nil {
+				begin(actors, link.Kind, link, auto)
+				return
+			}
 		}
 	}
-	k := sceneDeck.Draw(0, play.PeekLeft+len(sports)-1)
-	if k >= play.PeekLeft {
-		k = sports[1+k-play.PeekLeft].Kind
+	if i, ok := sceneDeck.Pick(len(play.Games), func(i int) bool { return !hidden[play.Games[i]] }); ok {
+		startGame(actors, play.Games[i], auto)
+	} else if !auto {
+		notice("没有可随机播放的动作。可在「已隐藏」中恢复游乐场或运动场动作。")
 	}
-	startGame(actors, k, auto)
 }
 func automatic() {
 	if options.Mode == 0 || current != nil || menuOpen || active != nil || time.Now().Before(nextScene) {
@@ -345,7 +359,9 @@ func automatic() {
 	}
 	rand.Shuffle(len(actors), func(i, j int) { actors[i], actors[j] = actors[j], actors[i] })
 	if options.Mode == 1 {
-		actors[0].play([]int{0, 1, 2, 5, 7}[rand.IntN(5)])
+		if n, ok := options.Interaction.Hidden.Daily([]int{0, 1, 2, 5, 7}); ok {
+			actors[0].play(n)
+		}
 		return
 	}
 	choose(actors[:min(len(actors), 2)], true)
@@ -448,7 +464,11 @@ func findEdge(p *pet, kinds []activity, drop *pt, pinned bool) *target {
 				f, delta = k.Drop(rim, petBox, image.Pt(int(drop.x), int(drop.y)))
 			}
 			size := options.AnimationSizes.Percent(play.StageGroup(k.Kind, false))
-			box := k.FrameSized(r, work, int(p.h), f, size, drop == nil && len(p.participants()) == 2)
+			duo := drop == nil && len(p.participants()) == 2
+			box := k.FrameSized(r, work, int(p.h), f, size, duo)
+			if duo && k.Court() && !box.Empty() {
+				box = play.CourtFrame(box, r.Intersect(work), options.Interaction.Spacing())
+			}
 			if k.Court() && !box.Empty() {
 				box = options.Position.Place(box, r.Intersect(work), false)
 			}
@@ -740,6 +760,9 @@ func (s *show) follow() bool {
 	if a.Court() {
 		frame = options.Position.Place(frame, s.bounds, false)
 	}
+	if s.duoCourt() {
+		frame = play.CourtFrame(frame, s.bounds, options.Interaction.Spacing())
+	}
 	s.setFrame(frame)
 	return true
 }
@@ -749,7 +772,11 @@ func (s *show) setFrame(frame image.Rectangle) {
 }
 func (s *show) sizeFree(anchor image.Rectangle) {
 	h := play.StageHeight(s.scene.Kind, int(s.actors[0].h), options.AnimationSizes.Percent(s.group()), len(s.actors) == 2)
-	s.setFrame(play.FreeStage(s.bounds, anchor, h))
+	frame := play.FreeStage(s.bounds, anchor, h)
+	if s.duoCourt() {
+		frame = play.CourtFrame(frame, s.bounds, options.Interaction.Spacing())
+	}
+	s.setFrame(frame)
 }
 func (s *show) releaseDrag() {
 	// A single docked pet detaches into the ordinary drag handler, which still owns capture.
@@ -773,7 +800,7 @@ func (s *show) leave(completed bool) {
 	if len(s.actors) == 2 {
 		second = names[s.actors[1].idx]
 	}
-	next := options.DuoExit.Next(s.scene.Cast, names[s.actors[0].idx], second, &exitDeck)
+	next := options.DuoExit.NextVisible(s.scene.Cast, names[s.actors[0].idx], second, &exitDeck, options.Interaction.Hidden)
 	if next == nil {
 		stopShow()
 		return
@@ -781,6 +808,7 @@ func (s *show) leave(completed bool) {
 	s.waitForPartner = false
 	s.solo = nil
 	s.scene = next
+	s.run = play.Run{}
 	s.edge = nil
 	s.bounds = monitor(s.actors[0].hwnd).Work.box()
 	s.sizeFree(petBox(s.pos, s.size))
@@ -805,10 +833,46 @@ type show struct {
 	pos, size      pt
 	bounds         image.Rectangle
 	joining        bool
+	run            play.Run
+	captured       bool
+	spacingSign    int
+	spacingStart   int
+	dragFrame      image.Rectangle
+}
+
+func (s *show) duoCourt() bool { return len(s.actors) == 2 && play.Sport(s.scene.Kind) }
+func (s *show) setSpacing(n int, frame image.Rectangle) {
+	options.Interaction.Distance = &n
+	if s.edge == nil {
+		s.setFrame(play.CourtFrame(frame, s.bounds, n))
+	}
+	s.render()
+}
+
+func (s *show) restartPlayback() {
+	if len(s.actors) != 2 || play.IsExit(s.scene.Kind) {
+		return
+	}
+	s.start = time.Now()
+	s.run = options.Interaction.Start(s.scene.Code(), s.edge != nil && s.edge.pinned, s.start)
+}
+func (s *show) advance(now time.Time) bool {
+	k, ok := s.run.Next(now, options.Interaction.Hidden)
+	if !ok {
+		return false
+	}
+	s.releaseDrag()
+	s.scene = play.New(k, s.scene.Cast, packDirs[s.actors[0].idx], packDirs[s.actors[1].idx])
+	s.edge = nil
+	s.joining = false
+	s.bounds = monitor(s.actors[0].hwnd).Work.box()
+	s.sizeFree(petBox(s.pos, s.size))
+	s.start = now
+	return true
 }
 
 func (s *show) movable() bool {
-	return !s.automated && (len(s.actors) == 2 || play.Sport(s.scene.Kind)) &&
+	return (!s.automated || s.captured) && (len(s.actors) == 2 || play.Sport(s.scene.Kind)) &&
 		!play.IsExit(s.scene.Kind)
 }
 func (s *show) positionFree() {
@@ -881,9 +945,16 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 		scene = play.New(kind, cast, dirs...)
 	}
 	current = &show{joining: joining, edge: edge, automated: automated, actors: actors, scene: scene, start: time.Now(), bounds: a.box()}
+	current.restartPlayback()
 	current.sizeFree(petBox(p.pos, pt{p.w, p.h}))
 	if joining && previous != nil && (previous.actors[0] == p || len(actors) > 1 && actors[1] == previous.actors[0]) {
 		current.pos, current.size, current.bounds = previous.pos, previous.size, previous.bounds
+		if current.duoCourt() && edge == nil {
+			current.setFrame(play.CourtFrame(petBox(current.pos, current.size), current.bounds, options.Interaction.Spacing()))
+		}
+		if len(previous.actors) == 2 && previous.scene.Code() == kind {
+			current.run = previous.run
+		}
 		age := time.Since(previous.start).Seconds()
 		if previous.edge != nil && previous.edge.impact {
 			age = max(0, age-.09)
@@ -906,15 +977,29 @@ func startShow(actors []*pet, kind int, edge *target, automated, joining bool, s
 	current.render()
 }
 func (s *show) render() {
-	t := time.Since(s.start).Seconds()
+	now := time.Now()
+	t := now.Sub(s.start).Seconds()
+	if s.automated {
+		capture := active == s.actors[0] || u("GetAsyncKeyState", 0x10)&0x8000 != 0
+		if capture != s.captured {
+			transparent(s.actors[0], !capture)
+			s.captured = capture
+		}
+	}
 	if s.edge != nil && !s.follow() {
 		stopShow()
 		return
 	}
 	pin := s.waitForPartner || s.edge != nil && s.edge.pinned
-	if !pin && t >= s.scene.Duration() {
-		s.leave(true)
-		return
+	if len(s.actors) == 2 {
+		pin = s.run.Loop
+	}
+	if s.run.Done(now) || !pin && t >= s.scene.Duration() {
+		if !s.advance(now) {
+			s.leave(true)
+			return
+		}
+		t = 0
 	}
 	var light uint8
 	if s.joining {
@@ -989,6 +1074,7 @@ func (p *pet) play(i int) {
 	p.stopTap()
 	p.stopJump()
 	p.poseGroup = play.DailyGroup
+	p.dailyID = play.DailyID + i
 	p.mirrorWave = false
 	p.step = 0
 	p.wait = 0
@@ -1099,7 +1185,7 @@ func (p *pet) tick() {
 		near := cur.x >= p.pos.x && cur.y >= p.pos.y && cur.x <= p.pos.x+p.w && cur.y <= p.pos.y+p.h
 		entered := near && !p.mouseNear
 		p.mouseNear = near
-		if entered && time.Now().After(p.greetAfter) {
+		if entered && time.Now().After(p.greetAfter) && !options.Interaction.Hidden[play.DailyID] {
 			p.greetAfter = time.Now().Add(14 * time.Second)
 			p.play(0)
 			return
@@ -1115,7 +1201,9 @@ func (p *pet) tick() {
 		p.draw(0, false)
 	}
 	if p.wait == 220 && options.Mode > 1 {
-		p.play(int(call(syscall.NewLazyDLL("kernel32.dll"), "GetTickCount64") % 3))
+		if n, ok := options.Interaction.Hidden.Daily([]int{0, 1, 2}); ok {
+			p.play(n)
+		}
 	}
 }
 func export(orca bool, pair []*pet) error {
@@ -1251,8 +1339,114 @@ func (p *pet) menu() {
 		exitTeam = current.actors
 	}
 	separator := func(parent uintptr) { u("AppendMenuW", parent, 2048, 0, 0) }
-	actionsMenu := group(m, "日常动作")
+	const commandBase = 6000
+	var commands []func()
+	action := func(parent uintptr, name string, checked bool, fn func()) {
+		add(parent, commandBase+uintptr(len(commands)), name, checked)
+		commands = append(commands, fn)
+	}
 	daily := []string{"挥挥手", "打招呼", "送颗心", "睡一会儿", "走几步", "画给你看", "跳一跳", "捉迷藏"}
+	labels := map[int]string{
+		play.Swing: "荡秋千", play.Slide: "滑滑梯", play.Bounce: "跳蹦床", play.Dig: "挖沙", play.Castle: "堆沙堡", play.Kite: "放风筝", play.Hide: "花园躲猫猫", play.Taiji: "太极拳", play.Baji: "八极拳",
+		play.PeekLeft: "外侧 · 左侧探头", play.PeekRight: "外侧 · 右侧探头", play.Treasure: "下沿 · 挖宝", play.NapTop: "靠窗睡觉", play.Hang: "悬挂秋千",
+		play.InsideLeft: "内侧 · 左侧探头", play.InsideRight: "内侧 · 右侧探头", play.Hammock: "吊床睡觉", play.SwingStand: "支架秋千",
+		play.HighFive: "碰个掌", play.Forehead: "碰额头笑倒", play.PushHang: "推悬挂秋千", play.PushStand: "推支架秋千",
+	}
+	for _, v := range sports {
+		labels[v.Kind] = v.label
+	}
+	for _, v := range starEdges {
+		labels[v.Kind] = "屏幕 · " + v.label
+	}
+	exitActions := [len(play.ExitActions)]string{"踩云", "骑滑板车", "钻花丛", "乘纸飞机", "坐泡泡", "乘星星列车", "钻魔术帽"}
+	for i, k := range play.ExitActions {
+		labels[k] = "退场 · " + exitActions[i]
+	}
+	for i, label := range daily {
+		labels[play.DailyID+i] = "日常 · " + label
+	}
+	for _, cuts := range play.Duets {
+		for _, cut := range cuts {
+			if cut.Code >= 100 {
+				labels[cut.Code] = cut.Title
+			}
+		}
+	}
+	prefs := &options.Interaction
+	playing := -1
+	if current != nil {
+		playing = current.scene.Code()
+	} else if p.poseGroup == play.DailyGroup || p.poseGroup == play.JumpGroup {
+		playing = p.dailyID
+	}
+	mark := func(parent uintptr, id int, suffix string) {
+		name := "加入待改进"
+		if prefs.Improve[id] {
+			name = "移出待改进"
+		}
+		action(parent, name+suffix, false, func() {
+			prefs.Improve.Toggle(id)
+			savePlay()
+		})
+		base := play.Family(id)
+		name = "隐藏并跳过随机"
+		if prefs.Hidden[base] {
+			name = "恢复随机"
+		}
+		action(parent, name+" · "+labels[base], false, func() {
+			prefs.Hidden.Toggle(base)
+			if prefs.Hidden[base] && base == play.Family(playing) {
+				if current != nil {
+					stopShow()
+				} else {
+					p.stopJump()
+					p.step, p.wait = 0, 0
+					p.seq = nil
+					p.nap = false
+					p.poseGroup = ""
+					p.draw(0, false)
+				}
+			}
+			savePlay()
+		})
+	}
+	if name, ok := labels[playing]; ok {
+		mark(m, playing, " · "+name)
+		separator(m)
+	}
+	for _, section := range []struct {
+		title string
+		ids   play.Marks
+	}{{"待改进", prefs.Improve}, {"已隐藏", prefs.Hidden}} {
+		var ids []int
+		for id := range labels {
+			if section.ids[id] {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		sub := group(m, fmt.Sprintf("%s（%d）", section.title, len(ids)))
+		if len(ids) == 0 {
+			u("AppendMenuW", sub, 1, 0, str("播放时右键即可添加"))
+		}
+		for _, id := range ids {
+			item := group(sub, labels[id])
+			action(item, "预览一次", false, func() {
+				stopShow()
+				if id >= play.DailyID {
+					p.play(id - play.DailyID)
+					return
+				}
+				startGame(actors, id, false)
+				if current != nil {
+					current.run = play.Run{}
+				}
+			})
+			mark(item, id, "")
+		}
+	}
+	separator(m)
+	actionsMenu := group(m, "日常动作")
 	for _, i := range []int{4, 6, 7, 0, 1, 2, 5, 3} {
 		if i == 0 || i == 3 {
 			separator(actionsMenu)
@@ -1265,17 +1459,13 @@ func (p *pet) menu() {
 		suffix = " · 双人"
 	}
 	games, sportMenu := group(m, "游乐场"+suffix), group(m, "运动场"+suffix)
-	labels := map[int]string{play.Swing: "荡秋千", play.Slide: "滑滑梯", play.Bounce: "跳蹦床", play.Dig: "挖沙", play.Castle: "堆沙堡", play.Kite: "放风筝", play.Hide: "花园躲猫猫", play.Taiji: "太极拳", play.Baji: "八极拳"}
-	for _, v := range sports {
-		labels[v.Kind] = v.label
-	}
 	if duo {
 		for _, cut := range play.Duets[play.IdleMeeting][:2] {
 			add(games, uintptr(2000+cut.Code), "相遇 · "+cut.Title, false)
 		}
 		separator(games)
 	}
-	kinds := []int{play.Swing, play.Slide, play.Bounce, play.Dig, play.Castle, play.Kite, play.Hide, play.Bag, play.Badminton, play.Jianzi, play.Football, play.Taiji, play.Baji}
+	kinds := play.Games
 	for _, k := range kinds {
 		parent := games
 		if play.Sport(k) || k == play.Taiji || k == play.Baji {
@@ -1336,6 +1526,55 @@ func (p *pet) menu() {
 	}
 	separator(m)
 	controls := group(m, "互动设置")
+	u("AppendMenuW", controls, 1, 0, str("自动互动 · 按住 Shift 再右键标记或隐藏"))
+	playback := func(parent uintptr) {
+		restart := func() {
+			savePlay()
+			if current != nil {
+				current.restartPlayback()
+			}
+		}
+		modes := group(parent, "双人播放 · "+play.PlaybackNames[prefs.ModeIndex()])
+		for i, label := range play.PlaybackNames {
+			action(modes, label, prefs.ModeIndex() == i, func() { prefs.Mode = i; restart() })
+		}
+		duration := func(n int) string {
+			if n == 0 {
+				return "不限时"
+			}
+			if n < 60 {
+				return fmt.Sprintf("%d 秒", n)
+			}
+			return fmt.Sprintf("%d 分钟", n/60)
+		}
+		limits := group(parent, "互动时长上限 · "+duration(prefs.Limit()))
+		for _, seconds := range play.TimeLimits {
+			action(limits, duration(seconds), prefs.Limit() == seconds, func() {
+				prefs.Seconds = seconds
+				if seconds > 0 && prefs.ModeIndex() == play.PlaybackDefault {
+					prefs.Mode = play.PlaybackRepeat
+				}
+				restart()
+			})
+		}
+		distance := group(parent, fmt.Sprintf("双人运动间距 · %d%%", prefs.Spacing()))
+		u("AppendMenuW", distance, 1, 0, str("按住 Shift 左右拖动任一角色"))
+		separator(distance)
+		for i, name := range []string{"最近", "较近", "适中", "较远", "远", "最远"} {
+			n := i * 20
+			action(distance, fmt.Sprintf("%s · %d%%", name, n), prefs.Spacing() == n, func() {
+				prefs.Distance = &n
+				if current != nil && current.duoCourt() {
+					current.setSpacing(n, petBox(current.pos, current.size))
+				}
+				savePlay()
+			})
+		}
+	}
+	playback(controls)
+	if current != nil && len(current.actors) == 2 && !play.IsExit(current.scene.Kind) {
+		playback(m)
+	}
 	add(controls, 60, "拖到窗口或屏幕边缘吸附", !options.SnapOff)
 	positions := group(controls, "互动位置")
 	for i, name := range []string{"顶部", "中部", "底部"} {
@@ -1362,7 +1601,6 @@ func (p *pet) menu() {
 		add(rates, uintptr(frequencyID+i), label, i == rate)
 	}
 	exitModes := [...]string{"随机", "关闭", "指定组合"}
-	exitActions := [len(play.ExitActions)]string{"踩云", "骑滑板车", "钻花丛", "乘纸飞机", "坐泡泡", "乘星星列车", "钻魔术帽"}
 	const exitModeID = 4100
 	const exitActionID = exitModeID + len(exitModes)
 	const previewExitID = exitActionID + 2*len(exitActions)
@@ -1469,7 +1707,19 @@ func (p *pet) menu() {
 	add(settings, 17, "后台自动更新 · "+version, auto())
 	add(m, 15, "退出 PanePals", false)
 	u("SetForegroundWindow", p.hwnd)
+	pause := time.Now()
 	cmd := u("TrackPopupMenu", m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, p.hwnd, 0)
+	if current != nil {
+		elapsed := time.Since(pause)
+		current.start = current.start.Add(elapsed)
+		if !current.run.Deadline.IsZero() {
+			current.run.Deadline = current.run.Deadline.Add(elapsed)
+		}
+	}
+	if cmd >= commandBase && cmd < commandBase+uintptr(len(commands)) {
+		commands[cmd-commandBase]()
+		return
+	}
 	if cmd == resetSizeID || cmd >= animationSizeID && cmd < animationSizeID+uintptr(len(groups)*count) {
 		var changed play.AnimationGroup
 		if cmd == resetSizeID {
@@ -1717,6 +1967,9 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 		}
 		switch message {
 		case 0x113:
+			if menuOpen {
+				return 0
+			}
 			if p.idx == 0 {
 				automatic()
 			}
@@ -1744,7 +1997,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			active = p
 			original = p.pos
-			dragChoices = append([]activity{}, edges...)
+			dragChoices = visibleEdges(edges)
 			rand.Shuffle(len(dragChoices), func(i, j int) { dragChoices[i], dragChoices[j] = dragChoices[j], dragChoices[i] })
 			base = p.pos
 			if current != nil && current.actors[0] == p && current.movable() {
@@ -1752,6 +2005,17 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			}
 			moved = false
 			u("GetCursorPos", ptr(&anchor))
+			if s := current; s != nil && s.actors[0] == p {
+				s.spacingSign = 0
+				if s.duoCourt() && u("GetKeyState", 0x10)&0x8000 != 0 {
+					s.spacingSign = 1
+					if anchor.x < s.pos.x+s.size.x/2 {
+						s.spacingSign = -1
+					}
+					s.spacingStart = options.Interaction.Spacing()
+					s.dragFrame = petBox(s.pos, s.size)
+				}
+			}
 			u("SetCapture", hwnd)
 			return 0
 		case 0x200:
@@ -1762,7 +2026,12 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 				if moved || dx*dx+dy*dy > 12 {
 					if current != nil && current.actors[0] == p && current.movable() {
 						moved = true
-						current.dragTo(pt{base.x + dx, base.y + dy})
+						if s := current; s.spacingSign != 0 {
+							n := play.DragSpacing(s.dragFrame, s.bounds, s.spacingStart, int(dx)*s.spacingSign)
+							s.setSpacing(n, s.dragFrame)
+						} else {
+							current.dragTo(pt{base.x + dx, base.y + dy})
+						}
 						return 0
 					}
 					if current != nil && current.actors[0] == p {
@@ -1789,7 +2058,7 @@ func proc(hwnd uintptr, message uint32, w, l uintptr) uintptr {
 			return 0
 		case 0x202:
 			if active == p {
-				if current != nil && current.actors[0] == p && current.movable() && moved {
+				if current != nil && current.actors[0] == p && current.movable() && (moved || current.spacingSign != 0) {
 					current.releaseDrag()
 					return 0
 				}

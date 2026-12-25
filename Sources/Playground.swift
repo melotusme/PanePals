@@ -81,6 +81,40 @@ final class Playground: NSImageView {
   private var nextFollow = 0.0
   private var startDrag: NSPoint?
   private var dragFrame = CGRect.zero
+  private var spacingDrag: (start: Int, sign: CGFloat, bounds: CGRect)?
+  private var liveSpacing: Int?
+  private var run: Interaction.Run?
+  var activityID: Int? { currentKind.map(Duet.base) }
+  private var duoCourt: Bool { sport && actors.count == 2 }
+  private var courtBounds: CGRect {
+    if let host = dock?.host { return host.rect.intersection(host.work) }
+    return panel.screen?.visibleFrame ?? actors.first?.boundsOnScreen ?? panel.frame
+  }
+  private func spaced(_ frame: CGRect, in bounds: CGRect) -> CGRect {
+    guard duoCourt else { return frame }
+    return Interaction.court(frame, in: bounds, spacing: liveSpacing ?? Interaction.shared.spacing)
+  }
+  func updateSpacing() {
+    guard duoCourt else { return }
+    if dock != nil {
+      nextFollow = 0
+      follow(ProcessInfo.processInfo.systemUptime)
+    } else {
+      panel.setFrame(spaced(panel.frame, in: courtBounds), display: false)
+    }
+  }
+  func restartPlayback() {
+    guard let code = currentKind, !leaving, actors.count == 2 else { return }
+    play(code, actors, target: dock, automated: automated, keepStage: true)
+  }
+  private func completed() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let next = run?.next(now, hidden: Interaction.shared.marked(.hidden)) {
+      play(next, actors, automated: automated, resume: run)
+    } else {
+      leave(completed: true)
+    }
+  }
   private var movedGroup = false
   private var sport = false
   private var movesAsGroup: Bool { !leaving && (actors.count > 1 || sport) }
@@ -109,6 +143,10 @@ final class Playground: NSImageView {
     follow(ProcessInfo.processInfo.systemUptime)
   }
   func follow(_ now: Double) {
+    if run?.done(now) == true {
+      leave(completed: true)
+      return
+    }
     guard let target = dock, let pet = actors.first, now >= nextFollow else { return }
     nextFollow = now + 0.08
     guard
@@ -118,7 +156,8 @@ final class Playground: NSImageView {
       return
     }
     dock?.host = host
-    if panel.frame != rect { panel.setFrame(rect, display: false) }
+    let frame = spaced(rect, in: host.rect.intersection(host.work))
+    if panel.frame != frame { panel.setFrame(frame, display: false) }
   }
   private var exitSchedule = DuoExit.Schedule()
   func leave(completed: Bool = false) {
@@ -151,9 +190,12 @@ final class Playground: NSImageView {
   // Poll the visible frame instead of monitoring other apps' mouse events.
   // While dragging, retain capture even when the actor moves out from under the pointer.
   private func updateHitTesting(_ bytes: Data, width: Int, crop: Int) {
-    guard movesAsGroup, !automated, actors.first?.panel.ignoresMouseEvents == false,
-      startDrag == nil
-    else { return }
+    guard startDrag == nil, actors.first?.panel.ignoresMouseEvents == false else { return }
+    if automated && !NSEvent.modifierFlags.contains(.shift) {
+      panel.ignoresMouseEvents = true
+      return
+    }
+    guard movesAsGroup || automated else { return }
     let pos = NSEvent.mouseLocation
     let view = panel.frame
     let imageWidth = dock?.rim.vertical == true ? 432 : width
@@ -169,6 +211,10 @@ final class Playground: NSImageView {
   override func mouseDown(with event: NSEvent) {
     startDrag = NSEvent.mouseLocation
     dragFrame = panel.frame
+    spacingDrag = nil
+    if duoCourt && event.modifierFlags.contains(.shift) {
+      spacingDrag = (Interaction.shared.spacing, NSEvent.mouseLocation.x < dragFrame.midX ? -1 : 1, courtBounds)
+    }
     movedGroup = false
     if !movesAsGroup, dock != nil, let pet = actors.first {
       controller.director.hold(pet, flags: event.modifierFlags)
@@ -185,6 +231,15 @@ final class Playground: NSImageView {
       return
     }
     movedGroup = true
+    if let drag = spacingDrag {
+      liveSpacing = Interaction.drag(dragFrame, in: drag.bounds, start: drag.start, dx: dx * drag.sign)
+      if dock == nil {
+        panel.setFrame(spaced(dragFrame, in: drag.bounds), display: false)
+      } else {
+        updateSpacing()
+      }
+      return
+    }
     let desired = dragFrame.offsetBy(dx: dx, dy: dy)
     if var anchor = dock {
       let clip = anchor.host.rect.intersection(anchor.host.work)
@@ -202,20 +257,27 @@ final class Playground: NSImageView {
       }
       guard let frame = anchor.frame(anchor.host, pet, duo: actors.count == 2) else { return }
       dock = anchor
-      panel.setFrame(frame, display: false)
+      panel.setFrame(spaced(frame, in: clip), display: false)
     } else if let work = NSScreen.screens.first(where: { $0.frame.contains(pos) })?.visibleFrame {
-      panel.setFrameOrigin(
-        NSPoint(
-          x: max(work.minX, min(work.maxX - desired.width, desired.minX)),
-          y: max(work.minY, min(work.maxY - desired.height, desired.minY))))
+      let frame = spaced(desired, in: work)
+      panel.setFrame(CGRect(
+        x: max(work.minX, min(work.maxX - frame.width, frame.minX)),
+        y: max(work.minY, min(work.maxY - frame.height, frame.minY)),
+        width: frame.width, height: frame.height), display: false)
     }
   }
   override func mouseUp(with event: NSEvent) {
     defer {
       startDrag = nil
+      liveSpacing = nil
+      spacingDrag = nil
       controller.director.cancel()
     }
     guard startDrag != nil else { return }
+    if spacingDrag != nil {
+      if let liveSpacing { Interaction.shared.spacing = liveSpacing }
+      return
+    }
     if movedGroup {
       if let anchor = dock, anchor.rim.court {
         CourtHeight.saved = anchor.fraction
@@ -256,11 +318,14 @@ final class Playground: NSImageView {
       Item("交换分工 · " + name + verb) {
         guard self.actors.count == 2, self.currentKind == code else { return }
         self.play(
-          code, Array(self.actors.reversed()), target: self.dock, joining: true, keepStage: true)
+          code, Array(self.actors.reversed()), target: self.dock, joining: true, keepStage: true,
+          resume: self.run)
       })
   }
   override func rightMouseDown(with event: NSEvent) {
     let menu = NSMenu()
+    Interaction.shared.addMarks(menu, current: currentKind)
+    if actors.count == 2 && !leaving { Interaction.shared.addSettings(menu) }
     menu.addItem(controller.reviewItem())
     if let group = animationGroup { group.addMenu(to: menu) }
     controller.addAppearance(to: menu)
@@ -282,7 +347,7 @@ final class Playground: NSImageView {
     let work = panel.screen?.visibleFrame ?? pet.boundsOnScreen
     let rect = StageSizing.free(kind, pet: pet.panel.frame.height, duo: actors.count == 2,
                                 size: group.size, anchor: panel.frame, work: work)
-    panel.setFrame(rect, display: false)
+    panel.setFrame(spaced(rect, in: work), display: false)
     if movesAsGroup { positionFree(in: work) }
   }
   func stop() {
@@ -290,6 +355,9 @@ final class Playground: NSImageView {
     if let p = renderer, p.isRunning { p.terminate() }
     renderer = nil
     currentKind = nil
+    run = nil
+    liveSpacing = nil
+    spacingDrag = nil
     soloFrame = nil
     startDrag = nil
     dock = nil
@@ -436,14 +504,17 @@ final class Playground: NSImageView {
   func play(
     _ kind: Int, _ team: [Pet], target: DockTarget? = nil, automated: Bool = false,
     loop: Bool = false,
-    joining: Bool = false, keepStage: Bool = false, secondExit: Int? = nil
+    joining: Bool = false, keepStage: Bool = false, secondExit: Int? = nil,
+    resume: Interaction.Run? = nil
   ) {
     startDrag = nil
+    spacingDrag = nil
+    liveSpacing = nil
     let base = Duet.base(kind)
     soloFrame = nil
     let previous = panel.frame
     let isExit = DuoExit.Action(rawValue: kind) != nil
-    let continuing = isExit && playing
+    let continuing = playing && (isExit || resume != nil)
     if continuing || keepStage {
       if let p = renderer, p.isRunning { p.terminate() }
       renderer = nil
@@ -451,6 +522,11 @@ final class Playground: NSImageView {
       stop()
     }
     leaving = isExit
+    let pinned = loop || target?.pinned == true
+    run = !isExit && team.count == 2
+      ? resume ?? Interaction.shared.start(kind, pinned: pinned, now: ProcessInfo.processInfo.systemUptime)
+      : nil
+    let repeatScene = run?.loop ?? pinned
     self.automated = automated
     dock = target
     nextFollow = 0
@@ -464,11 +540,12 @@ final class Playground: NSImageView {
     }
     p.arguments =
       [
-        target?.impact == true && !joining
-          ? "snap" : (loop || target?.pinned == true ? "pin" : "play"), code,
+        target?.impact == true && !joining && repeatScene
+          ? "snap" : (repeatScene ? "pin" : "play"), code,
       ]
       + team.compactMap { packs[$0.index].dir?.path }
-    let variableWidth = target?.rim.court == true
+    sport = Rim.sports.contains(base)
+    let variableWidth = target?.rim.court == true || (sport && team.count == 2)
     let interactive = variableWidth || (team.count == 1 && !leaving)
     let input = interactive ? Pipe() : nil
     var environment = ProcessInfo.processInfo.environment
@@ -497,28 +574,29 @@ final class Playground: NSImageView {
     }
     for pet in team { pet.gesture.cancel(pet) }
     let bounds = first.boundsOnScreen
+    actors = team
     if let target {
       guard let frame = target.frame(target.host, first, duo: team.count == 2) else {
         p.terminate()
         stop()
         return
       }
-      panel.setFrame(frame, display: false)
+      panel.setFrame(spaced(frame, in: target.host.rect.intersection(target.host.work)), display: false)
     } else if !keepStage {
       let work = continuing ? panel.screen?.visibleFrame ?? bounds : bounds
       let frame = StageSizing.free(kind, pet: first.panel.frame.height, duo: team.count == 2,
         size: AnimationGroup.stage(kind).size, anchor: continuing ? previous : first.panel.frame, work: work)
-      panel.setFrame(frame, display: false)
+      panel.setFrame(spaced(frame, in: work), display: false)
+    } else if duoCourt {
+      panel.setFrame(spaced(previous, in: courtBounds), display: false)
     }
-    sport = Rim.sports.contains(base)
-    if !leaving && !joining && target == nil && (team.count > 1 || sport) {
+    if !leaving && !joining && !continuing && !keepStage && target == nil && (team.count > 1 || sport) {
       positionFree(in: bounds)
     }
     panel.level = first.panel.level
     panel.alphaValue = first.panel.alphaValue
     panel.ignoresMouseEvents =
       automated || first.panel.ignoresMouseEvents
-    actors = team
     renderer = p
     currentKind = kind
     // Wait for the first complete frame before hiding the original pet windows.
@@ -588,7 +666,7 @@ final class Playground: NSImageView {
       DispatchQueue.main.async {
         if self.renderer === p {
           if p.terminationStatus == 0 && !self.leaving {
-            self.leave(completed: true)
+            self.completed()
           } else {
             self.stop()
             if p.terminationStatus != 0 && !automated { alert("游乐场播放失败", "请检查本地形象文件是否完整。") }

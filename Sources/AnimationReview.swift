@@ -22,6 +22,8 @@ final class AnimationReview: NSWindow {
   private let caption = NSTextField(labelWithString: "")
   private let actor = NSSegmentedControl()
   private let elapsed = NSTextField(labelWithString: "")
+  private let improve = NSButton()
+  private let hideRandom = NSButton()
   private let note = NSButton()
   private let jumpToNote = NSButton()
   private var seekTarget: Int?
@@ -94,6 +96,13 @@ final class AnimationReview: NSWindow {
     head.distribution = .fill
     elapsed.alignment = .right
     elapsed.widthAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
+    improve.bezelStyle = .rounded
+    improve.target = self
+    improve.action = #selector(toggleImprove)
+    hideRandom.bezelStyle = .rounded
+    hideRandom.target = self
+    hideRandom.action = #selector(toggleHidden)
+    let marks = NSStackView(views: [improve, hideRandom])
     let bar = NSStackView(views: [
       NSButton(title: "上一项  ⌘↑", target: self, action: #selector(previous)),
       NSButton(title: "下一项  ⌘↓", target: self, action: #selector(nextScene)),
@@ -102,7 +111,7 @@ final class AnimationReview: NSWindow {
     let help = NSTextField(labelWithString: "← → 逐帧查看（可回退 15 帧）     ·     循环播放     ·     Esc 退出")
     help.textColor = .secondaryLabelColor
     help.font = .systemFont(ofSize: 12)
-    let stack = NSStackView(views: [head, canvas, bar, help])
+    let stack = NSStackView(views: [head, canvas, bar, marks, help])
     stack.orientation = .vertical
     stack.spacing = 10
     stack.translatesAutoresizingMaskIntoConstraints = false
@@ -135,6 +144,8 @@ final class AnimationReview: NSWindow {
     }
     if touches {
       index = Self.scenes.count + Self.touchStart
+    } else if let kind, Pet.actions.indices.contains(kind - Interaction.daily) {
+      index = Self.scenes.count + kind - Interaction.daily
     } else if let kind, let initial = Self.scenes.firstIndex(where: { $0.kind == kind }) {
       index = initial
     }
@@ -210,6 +221,7 @@ final class AnimationReview: NSWindow {
     }
     caption.stringValue = "\(index+1) / \(Self.count)    \(name)"
     refreshNote()
+    refreshMarks()
     if daily < 0 {
       let process = Process()
       let pipe = Pipe()
@@ -382,6 +394,36 @@ final class AnimationReview: NSWindow {
       ? "stage.\(Self.scenes[index].kind)" : "daily.\(index - Self.scenes.count)"
     return "review.\(kind)." + cast.map(\.id).joined(separator: ".")
   }
+  private var activity: Int? {
+    let daily = index - Self.scenes.count
+    if daily < 0 { return Self.scenes[index].kind }
+    return daily < Pet.actions.count ? Interaction.daily + daily : nil
+  }
+  override func becomeKey() {
+    super.becomeKey()
+    refreshMarks()
+  }
+  private func refreshMarks() {
+    improve.isHidden = activity == nil
+    hideRandom.isHidden = activity == nil
+    guard let id = activity else { return }
+    let base = Interaction.family(id)
+    let label = Interaction.activities.first { $0.id == base }?.name ?? ""
+    improve.title = Interaction.shared.marked(.improve).contains(id) ? "移出待改进  M" : "加入待改进  M"
+    hideRandom.title = (Interaction.shared.marked(.hidden).contains(base) ? "恢复随机" : "隐藏并跳过随机") + " · " + label + "  H"
+  }
+  @objc private func toggleImprove() {
+    guard let id = activity else { return }
+    Interaction.shared.toggle(.improve, id)
+    refreshMarks()
+  }
+  @objc private func toggleHidden() {
+    guard let id = activity else { return }
+    let base = Interaction.family(id)
+    Interaction.shared.toggle(.hidden, base)
+    if Interaction.shared.marked(.hidden).contains(base) { controller.hideActivity(base) }
+    refreshMarks()
+  }
   private func refreshNote() {
     let saved = prefs.dictionary(forKey: noteKey)
     note.title = saved == nil ? "备注…" : "编辑备注…"
@@ -432,6 +474,8 @@ final class AnimationReview: NSWindow {
       }
     case (.command, 15): if !event.isARepeat { replay() }
     case (.command, 13), ([], 53): close()
+    case ([], 46): if !event.isARepeat { toggleImprove() }
+    case ([], 4): if !event.isARepeat { toggleHidden() }
     case ([], 49): if !event.isARepeat { toggle() }
     case ([], 123):
       guard seekTarget == nil else { return true }

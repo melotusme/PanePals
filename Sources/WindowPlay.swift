@@ -456,6 +456,14 @@ final class SnapHint: NSView {
 struct Deck {
   var remaining = [Int]()
   var last: Int?
+  // Keep the original indices valid across changes to the hidden set.
+  mutating func pick(_ range: Range<Int>, allowing: (Int) -> Bool) -> Int? {
+    for _ in 0..<(remaining.count + range.count) {
+      let next = draw(range)
+      if allowing(next) { return next }
+    }
+    return nil
+  }
   mutating func draw(_ range: Range<Int>) -> Int {
     if remaining.isEmpty {
       remaining = Array(range).shuffled()
@@ -502,7 +510,7 @@ final class Director {
     else { return }
     let actors = Array(visible.shuffled().prefix(2))
     if mode == 1 {
-      actors.first?.performAction([0, 1, 2, 6, 8].randomElement()!)
+      if let n = Interaction.shared.dailyChoice([0, 1, 2, 6, 8]) { actors.first?.performAction(n) }
       return
     }
     random(actors, auto: true)
@@ -515,23 +523,31 @@ final class Director {
   }
   func random(_ team: [Pet], auto: Bool) {
     guard let pet = team.first else { return }
+    let hidden = Interaction.shared.marked(.hidden)
+    func allowed(_ rim: Rim) -> Bool { !hidden.contains(rim.kind) }
     if mode == 4 || Int.random(in: 0..<3) == 0 {
-      if Bool.random(), let target = DockTarget.screen(pet, rims: Rim.screen.shuffled(), pin: false)
+      if Bool.random(), let target = DockTarget.screen(pet, rims: Rim.screen.filter(allowed).shuffled(), pin: false)
       {
         controller.playground.play(target.rim.kind, team, target: target, automated: auto)
         return
       }
       let pool = Rim.all + Rim.sports.map { Rim.sport($0) }
-      let first = edges.draw(0..<pool.count)
-      var order = pool
-      let preferred = order.remove(at: first)
-      if let anchor = DockTarget.find(pet, rims: [preferred] + order.shuffled(), duo: team.count == 2) {
-        controller.playground.play(anchor.rim.kind, team, target: anchor, automated: auto)
-        return
+      if let first = edges.pick(pool.indices, allowing: { allowed(pool[$0]) }) {
+        var order = pool
+        let preferred = order.remove(at: first)
+        let rims = [preferred] + order.filter(allowed).shuffled()
+        if let anchor = DockTarget.find(pet, rims: rims, duo: team.count == 2) {
+          controller.playground.play(anchor.rim.kind, team, target: anchor, automated: auto)
+          return
+        }
       }
     }
-    let kinds = Array(0..<10) + [18, 19, 20]
-    game(kinds[scenes.draw(0..<kinds.count)], team, auto: auto)
+    let kinds = Interaction.games
+    if let i = scenes.pick(kinds.indices, allowing: { !hidden.contains(kinds[$0]) }) {
+      game(kinds[i], team, auto: auto)
+    } else if !auto {
+      alert("没有可随机播放的动作", "可以在「已隐藏」中恢复游乐场或运动场动作。")
+    }
   }
   private lazy var hint = SnapHint()
   private var candidate: DockTarget?
@@ -690,6 +706,7 @@ final class Director {
     }
     menu.addItem(.separator())
     let controls = menu.group("互动设置")
+    Interaction.shared.addSettings(controls)
     controls.addItem(Item("拖到窗口或屏幕边缘吸附", snap) { prefs.set(self.snap, forKey: "snapDisabled") })
     let height = controls.group("互动位置")
     for (name, value): (String, CGFloat) in [("顶部", 1), ("中部", 0.5), ("底部", 0)] {

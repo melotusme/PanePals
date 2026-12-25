@@ -70,6 +70,10 @@ func (d *DuoExit) Set(id string, kind int) {
 }
 
 func (d DuoExit) Next(cast Cast, first, second string, deck *Deck) *Stage {
+	return d.NextVisible(cast, first, second, deck, nil)
+}
+
+func (d DuoExit) NextVisible(cast Cast, first, second string, deck *Deck, hidden Marks) *Stage {
 	if len(cast) == 2 {
 		switch d.Mode {
 		case ExitOff:
@@ -78,5 +82,9 @@ func (d DuoExit) Next(cast Cast, first, second string, deck *Deck) *Stage {
 			return NewDuoExit(d.Action(first), d.Action(second), cast)
 		}
 	}
-	return New(ExitActions[deck.Draw(0, len(ExitActions))], cast)
+	i, ok := deck.Pick(len(ExitActions), func(i int) bool { return !hidden[ExitActions[i]] })
+	if !ok {
+		return nil
+	}
+	return New(ExitActions[i], cast)
 }

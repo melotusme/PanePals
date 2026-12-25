@@ -66,6 +66,20 @@ final class Pet: NSImageView {
   var greetAfter = 0.0
   var queue: [(Int, Double)] = []
   private var playingDaily = false
+  private var dailyID: Int?
+  var currentDaily: Int? {
+    playingDaily || dailyMotion != nil || nap ? dailyID : nil
+  }
+  func cancelDaily() {
+    dailyMotion = nil
+    playingDaily = false
+    dailyID = nil
+    nap = false
+    queue.removeAll()
+    restorePoseSize()
+    image = frames[0]
+    next = 0
+  }
   var next: Double = 0, surprise: Double = 0
   let gesture = PetGesture()
   let touch = TouchInteraction()
@@ -179,6 +193,7 @@ final class Pet: NSImageView {
     restorePoseSize()
     touch.reset()
     seatedWave = nil
+    dailyID = n
     dailyMotion = DailyMotion(rawValue: n)
     dailyTick = 0
     next = 0
@@ -212,7 +227,8 @@ final class Pet: NSImageView {
       && !controller.playground.playing
     {
       let near = panel.frame.contains(NSEvent.mouseLocation)
-      if near && !mouseNear && time >= greetAfter {
+      if near && !mouseNear && time >= greetAfter,
+        !Interaction.shared.marked(.hidden).contains(Interaction.daily) {
         performAction(0)
         greetAfter = time + 14
       }
@@ -264,9 +280,12 @@ final class Pet: NSImageView {
       restorePoseSize()
       playingDaily = false
       if time > surprise && controller.director.mode > 1 && !controller.sessions.expanded {
-        performAction(
-          ([0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])).randomElement()!)
-        return
+        let pool = [0, 1, 2, 6, 7, 8] + (prefs.bool(forKey: "roam") ? [4, 4] : [])
+        if let n = Interaction.shared.dailyChoice(pool) {
+          performAction(n)
+          return
+        }
+        surprise = time + 22
       }
       let smile = Int.random(in: 0..<3) == 0
       queue = [(0, Double.random(in: 1.7...3.2)), smile ? (2, 0.55) : (1, 0.13)]
@@ -391,8 +410,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     separatePets(showing: pet)
   }
   func applicationDidChangeScreenParameters(_ notification: Notification) { refresh() }
-  func reviewItem(_ active: Int? = nil, touches: Bool = false) -> Item {
-    let kind = playground.currentKind
+  func reviewItem(_ active: Int? = nil, touches: Bool = false, activity: Int? = nil) -> Item {
+    let kind = activity ?? playground.currentKind
     var selected = playground.currentActors
     if selected.isEmpty {
       selected = pets.filter { $0.visible }
@@ -410,6 +429,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func makeMenu(_ active: Int?) -> NSMenu {
     let menu = NSMenu()
+    let daily = active.flatMap { pets[$0].currentDaily }.map { Interaction.daily + $0 }
+    Interaction.shared.addMarks(menu, current: playground.currentKind ?? daily, active: active)
+    menu.addItem(.separator())
     let actions = menu.group("日常动作")
     // Display order is independent of persisted action and note IDs.
     for i in [4, 7, 8, 0, 1, 2, 6, 3, 5] {
@@ -498,6 +520,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 }
 if CommandLine.arguments.contains("--verify") {
+  verifyInteraction()
   verifyAnimationSizes()
   verifyRims()
   verifyEncounters()
